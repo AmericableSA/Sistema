@@ -3,10 +3,12 @@ import { Link, useLocation } from 'react-router-dom';
 import styled from 'styled-components';
 import {
     FaHome, FaCashRegister, FaUsers, FaClipboardList, FaBoxes,
-    FaChartBar, FaUserShield, FaFileInvoiceDollar, FaBroadcastTower,
+    FaChartBar, FaUserShield, FaFileInvoiceDollar,
     FaSignOutAlt, FaChevronLeft, FaChevronRight, FaEllipsisH
 } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
+import AmericableLogo from './ui/AmericableLogo';
+import { Badge } from './ui';
 
 export const NAV_ITEMS = [
     { label: 'Menú Principal', short: 'Inicio', path: '/', icon: <FaHome />, roles: null },
@@ -121,27 +123,19 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse }) => {
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             {/* Branding + Collapse */}
             <div style={{
-                padding: collapsed ? '1.1rem 0.75rem' : '1.15rem 1.25rem',
+                padding: collapsed ? '1rem 0.5rem' : '1.05rem 1.1rem',
                 borderBottom: '1px solid rgba(255,255,255,0.06)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: collapsed ? 'center' : 'space-between',
-                gap: '0.65rem'
+                gap: '0.5rem'
             }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
-                    <div style={{
-                        width: 36, height: 36, borderRadius: 10,
-                        background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        color: 'white', fontSize: '1rem', flexShrink: 0
-                    }}>
-                        <FaBroadcastTower />
-                    </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: collapsed ? 'center' : 'flex-start', minWidth: 0 }}>
+                    <AmericableLogo variant="dark" compact={collapsed} height={collapsed ? 34 : 32} />
                     {!collapsed && (
-                        <div style={{ minWidth: 0 }}>
-                            <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#f8fafc', lineHeight: 1.15 }}>AMERI-CABLE</h1>
-                            <span style={{ fontSize: '0.64rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Gestión POS</span>
-                        </div>
+                        <span style={{ fontSize: '0.64rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.14em', fontWeight: 700, marginTop: '2px', paddingLeft: '4px' }}>
+                            GESTIÓN POS
+                        </span>
                     )}
                 </div>
                 {onToggleCollapse && (
@@ -149,8 +143,8 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse }) => {
                         onClick={onToggleCollapse}
                         title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
                         style={{
-                            background: 'rgba(255,255,255,0.06)', border: 'none', color: '#94a3b8',
-                            width: 28, height: 28, borderRadius: 8, cursor: 'pointer',
+                            background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8',
+                            width: 28, height: 28, borderRadius: 8, cursor: 'pointer', flexShrink: 0,
                             display: 'flex', alignItems: 'center', justifyContent: 'center'
                         }}
                     >
@@ -162,30 +156,41 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse }) => {
             {/* Usuario activo */}
             {!collapsed && (
                 <div style={{
-                    padding: '0.75rem 1rem',
-                    margin: '0.65rem 0.75rem',
-                    borderRadius: 12,
-                    background: 'rgba(59, 130, 246, 0.08)',
-                    border: '1px solid rgba(59, 130, 246, 0.18)',
+                    padding: '0.8rem 0.9rem',
+                    margin: '0.75rem',
+                    borderRadius: 14,
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '0.7rem'
+                    gap: '0.75rem'
                 }}>
-                    <div style={{
-                        width: 34, height: 34, borderRadius: '50%',
-                        background: 'linear-gradient(135deg, #3b82f6, #6366f1)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '0.82rem', fontWeight: 800, color: 'white', flexShrink: 0
-                    }}>
-                        {initials}
+                    <div style={{ position: 'relative', flexShrink: 0 }}>
+                        <div style={{
+                            width: 38, height: 38, borderRadius: '50%',
+                            background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '0.85rem', fontWeight: 800, color: 'white',
+                            boxShadow: '0 4px 12px rgba(59, 130, 246, 0.35)'
+                        }}>
+                            {initials}
+                        </div>
+                        <span
+                            title="En línea"
+                            style={{
+                                position: 'absolute', bottom: 0, right: 0,
+                                width: 10, height: 10, borderRadius: '50%',
+                                background: '#10b981', border: '2px solid #0f172a'
+                            }}
+                        />
                     </div>
-                    <div style={{ minWidth: 0 }}>
-                        <p style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                        <p style={{ margin: '0 0 0.25rem', fontSize: '0.88rem', fontWeight: 700, color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {user.full_name || user.username}
                         </p>
-                        <span style={{ fontSize: '0.68rem', color: '#34d399', textTransform: 'uppercase', fontWeight: 700 }}>
+                        <Badge $variant="success" style={{ fontSize: '0.64rem', padding: '0.15rem 0.5rem' }}>
                             {roleLabel}
-                        </span>
+                        </Badge>
                     </div>
                 </div>
             )}

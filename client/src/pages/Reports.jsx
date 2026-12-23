@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import DailyReportModal from '../components/DailyReportModal';
 import CashClosingSection from '../components/CashClosingSection';
 import AuditLogSection from '../components/AuditLogSection';
+import AmericableLogo from '../components/ui/AmericableLogo';
 import * as XLSX from 'xlsx';
 
 const getTodayISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Managua' });
@@ -74,11 +75,12 @@ const BackBtn = styled.button`
 `;
 
 const TitleHeader = styled.h1`
-  font-size: clamp(1.3rem, 3vw, 1.9rem);
+  font-size: clamp(1.3rem, 2.8vw, 1.85rem);
   margin: 0;
   font-weight: 800;
   color: #f8fafc;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 `;
 
 const ControlsRow = styled.div`
@@ -573,13 +575,9 @@ const Reports = () => {
                     <BackBtn onClick={() => navigate('/dashboard')}>
                         <FaArrowLeft /> Volver al Panel
                     </BackBtn>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <img
-                            src="/logo.png"
-                            alt="Americable"
-                            style={{ height: 38, width: 'auto', objectFit: 'contain' }}
-                            onError={e => { e.currentTarget.style.display = 'none'; }}
-                        />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
+                        <AmericableLogo variant="dark" height={34} />
+                        <span style={{ width: 1, height: 24, background: 'rgba(255,255,255,0.14)' }} />
                         <TitleHeader>Centro de Reportes</TitleHeader>
                     </div>
                 </TitleBlock>

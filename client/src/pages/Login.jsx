@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaUser, FaLock, FaEye, FaEyeSlash, FaSignInAlt, FaBroadcastTower } from 'react-icons/fa';
+import { FaUser, FaLock, FaEye, FaEyeSlash, FaSignInAlt } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import { Card, Input, Button } from '../components/ui';
+import AmericableLogo from '../components/ui/AmericableLogo';
 import { useToast } from '../components/ui/ToastContext';
 
 const Login = () => {
@@ -52,22 +53,8 @@ const Login = () => {
                 $padding="clamp(1.5rem, 4vw, 2.5rem)"
                 style={{ width: '100%', maxWidth: '410px', zIndex: 10, borderColor: 'rgba(255,255,255,0.1)' }}
             >
-                <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
-                    <div style={{
-                        width: 84, height: 84, margin: '0 auto 1rem', borderRadius: '20px',
-                        background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px'
-                    }}>
-                        <img
-                            src="/logo.png"
-                            alt="Americable"
-                            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                        />
-                    </div>
-                    <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#f8fafc', margin: '0 0 0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                        <FaBroadcastTower color="#3b82f6" size={20} /> Ameri-Cable
-                    </h1>
+                <div style={{ textAlign: 'center', marginBottom: '1.75rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+                    <AmericableLogo variant="dark" height={54} />
                     <p style={{ color: '#94a3b8', fontSize: '0.88rem', margin: 0 }}>Sistema de Gestión POS y Facturación</p>
                 </div>
 

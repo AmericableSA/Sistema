@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import styled, { keyframes, css } from 'styled-components';
 import { FaPrint, FaTimes, FaCalendarAlt, FaSearch, FaCashRegister, FaMoneyBillWave } from 'react-icons/fa';
+import AmericableLogo from './ui/AmericableLogo';
 
 const slideUp = keyframes`
   from { opacity: 0; transform: translateY(50px) scale(0.95); }
@@ -362,8 +363,8 @@ const DailyReportModal = ({ onClose }) => {
                 <Header>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap', width: '100%' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '1rem' }}>
-                            <h2 style={{ margin: 0, color: 'white', display: 'flex', alignItems: 'center', gap: '12px', fontSize: 'clamp(1.25rem, 3vw, 1.55rem)' }}>
-                                <img src="/logo.png" alt="Americable" style={{ height: 34, width: 'auto', objectFit: 'contain' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
+                            <h2 style={{ margin: 0, color: 'white', display: 'flex', alignItems: 'center', gap: '12px', fontSize: 'clamp(1.2rem, 2.8vw, 1.5rem)' }}>
+                                <AmericableLogo variant="dark" height={32} />
                                 <span>Bitácora Diaria (Caja Global)</span>
                             </h2>
                             <button onClick={onClose} className="btn-icon" style={{ fontSize: '1.25rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
