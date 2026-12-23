@@ -341,12 +341,18 @@ const CashRegister = (props) => {
                     session_type: sessionType
                 })
             });
-            const data = await res.json();
+            const rawText = await res.text();
+            let data = {};
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch (_) {
+                data = {};
+            }
 
             if (res.ok) {
                 setMoveAmount('');
                 setMoveDesc('');
-                setMoveCategory('Otros');
+                setMoveCategory(activeType === 'IN' ? 'Otras Entradas' : 'Otros');
                 setMovePayMethod('cash');
                 setMoveRef('');
                 toast.success('Movimiento registrado correctamente.');
@@ -354,7 +360,8 @@ const CashRegister = (props) => {
                 fetchHistory();
                 if (props.setViewMode) props.setViewMode('HISTORY');
             } else {
-                toast.error(data.msg || 'Error al guardar movimiento.');
+                const backendError = data.error || data.message || data.msg || data.sqlMessage || (rawText && rawText.length < 220 ? rawText : null);
+                toast.error(backendError || 'Error al guardar movimiento.');
             }
         } catch (e) {
             console.error(e);
@@ -632,7 +639,7 @@ const CashRegister = (props) => {
                         gap: '1.5rem'
                     }}>
                         <button
-                            onClick={() => { setMovementType('IN'); props.setViewMode('MOVEMENT_IN'); }}
+                            onClick={() => { setMovementType('IN'); setMoveCategory('Otras Entradas'); props.setViewMode('MOVEMENT_IN'); }}
                             className="dashboard-action-card"
                             style={{
                                 background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(15, 23, 42, 0) 100%)',
@@ -645,7 +652,7 @@ const CashRegister = (props) => {
                         </button>
 
                         <button
-                            onClick={() => { setMovementType('OUT'); props.setViewMode('MOVEMENT_OUT'); }}
+                            onClick={() => { setMovementType('OUT'); setMoveCategory('Otros'); props.setViewMode('MOVEMENT_OUT'); }}
                             className="dashboard-action-card"
                             style={{
                                 background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(15, 23, 42, 0) 100%)',

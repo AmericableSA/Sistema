@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { logAudit } = require('../utils/auditLogger');
+const { runCashClosingAndAuditMigration } = require('../database/run_cash_closing_migration');
 
 // Helper to get a valid user ID (fallback to first user if no auth)
 async function getValidUser(reqUserId) {
@@ -126,38 +127,78 @@ exports.openSession = async (req, res) => {
 
 // Add Manual Movement
 exports.addMovement = async (req, res) => {
-    const { type, amount, description, payment_method, category, reference, current_user_id } = req.body;
-    const userId = await getValidUser(req.user?.id || current_user_id);
-    const payMethod = payment_method || 'cash';
-    const moveCategory = (category || 'Otros').trim().slice(0, 60);
-    const moveRef = reference ? String(reference).trim().slice(0, 100) : null;
-
     try {
+        const { type, amount, description, payment_method, category, reference, current_user_id } = req.body;
+
+        const moveType = String(type || '').trim().toUpperCase();
+        if (moveType !== 'IN' && moveType !== 'OUT') {
+            return res.status(400).json({ msg: 'Tipo de movimiento inválido (debe ser IN o OUT).', error: 'Tipo de movimiento inválido (debe ser IN o OUT).' });
+        }
+
+        const numAmount = parseFloat(amount);
+        if (isNaN(numAmount) || numAmount <= 0) {
+            return res.status(400).json({ msg: 'El monto debe ser un número mayor a 0.', error: 'El monto debe ser un número mayor a 0.' });
+        }
+
+        const cleanDesc = String(description || '').trim();
+        if (!cleanDesc) {
+            return res.status(400).json({ msg: 'La descripción del movimiento es requerida.', error: 'La descripción del movimiento es requerida.' });
+        }
+
+        const userId = await getValidUser(req.user?.id || current_user_id);
+        const payMethod = String(payment_method || 'cash').trim().slice(0, 30) || 'cash';
+        const moveCategory = String(category || 'Otros').trim().slice(0, 60) || 'Otros';
+        const trimmedRef = reference !== undefined && reference !== null ? String(reference).trim() : '';
+        const moveRef = trimmedRef ? trimmedRef.slice(0, 100) : null;
+
         // Find global session
-        const [sessions] = await db.query('SELECT id FROM cash_sessions WHERE status = ?', ['open']);
-        if (sessions.length === 0) return res.status(400).json({ msg: 'No hay ninguna caja abierta.' });
+        const [sessions] = await db.query('SELECT id FROM cash_sessions WHERE status = ? ORDER BY start_time DESC LIMIT 1', ['open']);
+        if (sessions.length === 0) {
+            return res.status(400).json({ msg: 'No hay ninguna caja abierta.', error: 'No hay ninguna caja abierta.' });
+        }
 
-        const [actors] = await db.query('SELECT username FROM users WHERE id = ?', [userId]);
+        const [actors] = await db.query('SELECT username FROM users WHERE id = ? LIMIT 1', [userId]);
         const actorName = actors[0]?.username || 'Usuario';
-        const finalDesc = `${description} (Por: ${actorName})`;
+        const suffix = ` (Por: ${actorName})`;
+        const maxBaseLen = Math.max(0, 255 - suffix.length);
+        const finalDesc = `${cleanDesc.slice(0, maxBaseLen)}${suffix}`;
 
-        const [moveRes] = await db.query(
-            'INSERT INTO cash_movements (session_id, user_id, type, amount, payment_method, category, reference, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [sessions[0].id, userId, type, amount, payMethod, moveCategory, moveRef, finalDesc]
-        );
+        const insertSql = 'INSERT INTO cash_movements (session_id, user_id, type, amount, payment_method, category, reference, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)';
+        const insertParams = [sessions[0].id, userId, moveType, numAmount, payMethod, moveCategory, moveRef, finalDesc];
 
-        await logAudit(db, req, {
-            action: 'CREAR_MOVIMIENTO',
-            entityType: 'cash_movement',
-            entityId: moveRes.insertId,
-            newValues: { session_id: sessions[0].id, user_id: userId, type, amount: parseFloat(amount), payment_method: payMethod, category: moveCategory, reference: moveRef, description },
-            description: `Movimiento manual (${type === 'IN' ? 'Otra Entrada' : 'Gasto/Salida'} - ${moveCategory}) por C$ ${parseFloat(amount || 0).toFixed(2)}: ${description}`,
-            userIdOverride: userId,
-            usernameOverride: actorName
-        });
+        let moveRes;
+        try {
+            [moveRes] = await db.query(insertSql, insertParams);
+        } catch (insertErr) {
+            if (insertErr.code === 'ER_BAD_FIELD_ERROR' || insertErr.errno === 1054) {
+                console.warn('⚠️ [cashController.addMovement] Missing column detected, running cash_movements migration and retrying:', insertErr.sqlMessage || insertErr.message);
+                await runCashClosingAndAuditMigration();
+                [moveRes] = await db.query(insertSql, insertParams);
+            } else {
+                throw insertErr;
+            }
+        }
+
+        try {
+            await logAudit(db, req, {
+                action: 'CREAR_MOVIMIENTO',
+                entityType: 'cash_movement',
+                entityId: moveRes.insertId,
+                newValues: { session_id: sessions[0].id, user_id: userId, type: moveType, amount: numAmount, payment_method: payMethod, category: moveCategory, reference: moveRef, description: cleanDesc },
+                description: `Movimiento manual (${moveType === 'IN' ? 'Otra Entrada' : 'Gasto/Salida'} - ${moveCategory}) por C$ ${numAmount.toFixed(2)}: ${cleanDesc}`,
+                userIdOverride: userId,
+                usernameOverride: actorName
+            });
+        } catch (auditErr) {
+            console.error('⚠️ [cashController.addMovement] Error registrando audit_logs (no bloqueante):', auditErr.message);
+        }
 
         res.json({ msg: 'Movimiento registrado', id: moveRes.insertId });
-    } catch (err) { res.status(500).send(err); }
+    } catch (err) {
+        console.error('❌ [cashController.addMovement] Error:', err);
+        const errMsg = err.sqlMessage || err.message || 'Error interno al guardar movimiento.';
+        res.status(500).json({ msg: errMsg, error: errMsg, message: errMsg, code: err.code || 'INTERNAL_ERROR' });
+    }
 };
 
 // Close Session (Global)
