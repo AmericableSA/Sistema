@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import styled, { keyframes, css } from 'styled-components';
 import { FaSpinner, FaTimes, FaInbox } from 'react-icons/fa';
 import { theme } from './theme';
@@ -199,7 +200,7 @@ export const Modal = ({ isOpen, onClose, title, maxWidth, children, footer }) =>
     }, [isOpen, onClose]);
 
     if (!isOpen) return null;
-    return (
+    return createPortal(
         <Overlay onClick={(e) => e.target === e.currentTarget && onClose && onClose()}>
             <Dialog $maxWidth={maxWidth}>
                 {title && (
@@ -207,7 +208,7 @@ export const Modal = ({ isOpen, onClose, title, maxWidth, children, footer }) =>
                         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                         padding: '1rem 1.25rem', borderBottom: `1px solid ${theme.colors.border}`
                     }}>
-                        <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>{title}</h3>
+                        <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>{title}</h3>
                         {onClose && (
                             <button onClick={onClose} style={{
                                 background: 'rgba(255,255,255,0.06)', border: 'none', color: '#94a3b8',
@@ -229,7 +230,8 @@ export const Modal = ({ isOpen, onClose, title, maxWidth, children, footer }) =>
                     </div>
                 )}
             </Dialog>
-        </Overlay>
+        </Overlay>,
+        document.body
     );
 };
 

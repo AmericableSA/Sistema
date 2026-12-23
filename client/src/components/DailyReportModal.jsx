@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import styled, { keyframes, css } from 'styled-components';
-import { FaPrint, FaTimes, FaCalendarAlt, FaSearch } from 'react-icons/fa';
+import { FaPrint, FaTimes, FaCalendarAlt, FaSearch, FaCashRegister, FaMoneyBillWave } from 'react-icons/fa';
 
 const slideUp = keyframes`
   from { opacity: 0; transform: translateY(50px) scale(0.95); }
@@ -98,8 +99,8 @@ const TableWrapper = styled.div`
 
 const Table = styled.table`
   width: 100%; border-collapse: separate; border-spacing: 0; min-width: 600px;
-  th, td { padding: 1.2rem 1rem; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.05); color: #cbd5e1; }
-  th { position: sticky; top: 0; background: rgba(30, 41, 59, 0.95); backdrop-filter: blur(8px); font-weight: 600; color: #94a3b8; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; z-index: 10; }
+  th, td { padding: 1.05rem 1rem; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.06); color: #e2e8f0; font-size: 0.94rem; font-variant-numeric: tabular-nums; }
+  th { position: sticky; top: 0; background: rgba(30, 41, 59, 0.98); backdrop-filter: blur(8px); font-weight: 700; color: #94a3b8; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.05em; z-index: 10; }
   tr { transition: background-color 0.2s; }
   tr:hover td { background-color: rgba(255,255,255,0.03); }
   tr:last-child td { border-bottom: none; }
@@ -355,15 +356,21 @@ const DailyReportModal = ({ onClose }) => {
         );
     };
 
-    return (
+    return createPortal(
         <ModalOverlay onClick={e => e.target === e.currentTarget && onClose()}>
             <ModalContent className="animate-slide-up">
                 <Header>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap', width: '100%' }}>
-                        <h2 style={{ margin: 0, color: 'white', display: 'flex', alignItems: 'center', gap: '10px', fontSize: 'clamp(1.2rem, 3vw, 1.5rem)', flex: '1 1 100%' }}>
-                            <span>📜</span> Bitácora Diaria (Caja Global)
-                        </h2>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', width: '100%', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap', width: '100%' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '1rem' }}>
+                            <h2 style={{ margin: 0, color: 'white', display: 'flex', alignItems: 'center', gap: '12px', fontSize: 'clamp(1.25rem, 3vw, 1.55rem)' }}>
+                                <img src="/logo.png" alt="Americable" style={{ height: 34, width: 'auto', objectFit: 'contain' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
+                                <span>Bitácora Diaria (Caja Global)</span>
+                            </h2>
+                            <button onClick={onClose} className="btn-icon" style={{ fontSize: '1.25rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                <FaTimes />
+                            </button>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap', width: '100%' }}>
                             <InputGroup>
                                 <FaCalendarAlt color="#94a3b8" />
                                 <input
@@ -396,31 +403,28 @@ const DailyReportModal = ({ onClose }) => {
                             <ActionButton id="btn-export-daily" onClick={handleExport}>
                                 <FaPrint /> Exportar Excel
                             </ActionButton>
-                            <button onClick={onClose} className="btn-icon" style={{ fontSize: '1.5rem', color: '#94a3b8', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }} onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'white'; }} onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.color = '#94a3b8'; }}>
-                                <FaTimes />
-                            </button>
                         </div>
                     </div>
                 </Header>
 
                 <Content>
                     {loading ? (
-                        <div style={{ textAlign: 'center', padding: '4rem', color: '#94a3b8' }}>Cargando cajas...</div>
+                        <div style={{ textAlign: 'center', padding: '4rem', color: '#94a3b8', fontSize: '1rem' }}>Cargando cajas...</div>
                     ) : (
                         <>
                             {/* CAJA GLOBAL */}
-                            {renderSection('Caja Global', '💵', data.globalBox || data.office, '#3b82f6')}
+                            {renderSection('Caja Global', <FaCashRegister />, data.globalBox || data.office, '#3b82f6')}
                         </>
                     )}
                 </Content>
 
                 <Footer>
-                    <div style={{ display: 'flex', gap: '1.5rem', flex: '1 1 auto', alignItems: 'center' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '15px', background: 'rgba(255,255,255,0.05)', padding: '1rem', borderRadius: '16px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                            <span style={{ fontSize: '2.5rem', filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))' }}>💰</span>
-                            <div style={{ lineHeight: '1.2' }}>
-                                <div style={{ fontWeight: '800', color: 'white', fontSize: '1.1rem' }}>Llevar Todo</div>
-                                <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.2rem' }}>Resumen de caja global</div>
+                    <div style={{ display: 'flex', gap: '1.25rem', flex: '1 1 auto', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: 'rgba(255,255,255,0.05)', padding: '0.85rem 1.1rem', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                            <FaMoneyBillWave size={28} color="#fbbf24" />
+                            <div style={{ lineHeight: '1.25' }}>
+                                <div style={{ fontWeight: '800', color: 'white', fontSize: '1.05rem' }}>Resumen de Caja</div>
+                                <div style={{ fontSize: '0.82rem', color: '#94a3b8' }}>Total consolidado del día</div>
                             </div>
                         </div>
                     </div>
@@ -441,7 +445,8 @@ const DailyReportModal = ({ onClose }) => {
                     </FooterStats>
                 </Footer>
             </ModalContent>
-        </ModalOverlay >
+        </ModalOverlay>,
+        document.body
     );
 };
 

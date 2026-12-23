@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import styled from 'styled-components';
 import * as XLSX from 'xlsx';
 import {
@@ -34,20 +35,21 @@ const StatCard = styled.div`
 `;
 
 const StatLabel = styled.div`
-  font-size: 0.72rem;
+  font-size: 0.82rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: ${p => p.$color || '#94a3b8'};
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
 `;
 
 const StatValue = styled.div`
-  font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+  font-size: clamp(1.35rem, 2.5vw, 1.75rem);
   font-weight: 800;
   color: ${p => p.$color || '#f8fafc'};
+  font-variant-numeric: tabular-nums;
 `;
 
 const TableScroll = styled.div`
@@ -62,16 +64,17 @@ const DataTable = styled.table`
   border-collapse: collapse;
   min-width: 720px;
   th, td {
-    padding: 0.75rem 0.9rem;
+    padding: 0.85rem 1rem;
     text-align: left;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    font-size: 0.85rem;
-    color: #cbd5e1;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 0.93rem;
+    color: #e2e8f0;
+    font-variant-numeric: tabular-nums;
   }
   th {
-    background: rgba(15, 23, 42, 0.8);
+    background: rgba(15, 23, 42, 0.85);
     color: #94a3b8;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     font-weight: 700;
@@ -332,12 +335,12 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
             }));
         };
 
+        const totalFacturacionConsolidada = Number(resumen.total_facturacion || 0) + Number(resumen.total_abonos || 0);
         // 1. Resumen General
         const resumenRows = [
             { Concepto: 'Periodo del Reporte', Valor: `${startDate} al ${endDate}` },
             { Concepto: 'Saldo Inicial (Fondo de Caja)', Valor: Number(resumen.saldo_inicial || 0) },
-            { Concepto: 'Total Facturación / Cobros', Valor: Number(resumen.total_facturacion || 0) },
-            { Concepto: 'Total Abonos Recibidos', Valor: Number(resumen.total_abonos || 0) },
+            { Concepto: 'Total Facturación / Cobros', Valor: totalFacturacionConsolidada },
             { Concepto: 'Total Otras Entradas', Valor: Number(resumen.total_otras_entradas || 0) },
             { Concepto: 'TOTAL RECAUDADO (INGRESOS)', Valor: Number(resumen.total_ingresos || 0) },
             { Concepto: 'Total Gastos / Egresos', Valor: Number(resumen.total_gastos || 0) },
@@ -354,8 +357,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
         const cajeroRows = porUsuario.map(u => ({
             Cajero: u.username,
             Nombre: u.full_name || u.username,
-            'Facturación (C$)': Number(u.facturacion || 0),
-            'Abonos (C$)': Number(u.abonos || 0),
+            'Facturación (C$)': Number(u.facturacion || 0) + Number(u.abonos || 0),
             'Otras Entradas (C$)': Number(u.otras_entradas || 0),
             'Total Ingresos (C$)': Number(u.total_ingresos ?? u.total ?? 0),
             'Gastos (C$)': Number(u.gastos || 0),
@@ -364,8 +366,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
         cajeroRows.push({
             Cajero: 'TOTALES (CUADRE)',
             Nombre: cuadre.cuadra_exacto ? 'VERIFICADO 100%' : 'REVISAR',
-            'Facturación (C$)': totalesCajeros.facturacion,
-            'Abonos (C$)': totalesCajeros.abonos,
+            'Facturación (C$)': totalesCajeros.facturacion + totalesCajeros.abonos,
             'Otras Entradas (C$)': totalesCajeros.otras_entradas,
             'Total Ingresos (C$)': totalesCajeros.total_ingresos,
             'Gastos (C$)': totalesCajeros.gastos,
@@ -433,8 +434,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
         const rowsCajeros = porUsuario.map(u => `
             <tr>
                 <td>${u.username}</td>
-                <td class="num">${fmt(u.facturacion)}</td>
-                <td class="num">${fmt(u.abonos)}</td>
+                <td class="num">${fmt(Number(u.facturacion || 0) + Number(u.abonos || 0))}</td>
                 <td class="num">${fmt(u.otras_entradas)}</td>
                 <td class="num"><b>${fmt(u.total_ingresos ?? u.total)}</b></td>
                 <td class="num">${fmt(u.gastos)}</td>
@@ -490,9 +490,12 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                 @media print { body { padding: 10px; } }
             </style></head><body>
             <div class="header">
-                <div>
-                    <h2>AMERICABLE — REPORTE DE CIERRE DE CAJA</h2>
-                    <div>Periodo: <b>${startDate}</b> al <b>${endDate}</b></div>
+                <div style="display:flex;align-items:center;gap:12px;">
+                    <img src="${window.location.origin}/logo.png" alt="Americable" style="height:44px;width:auto;object-fit:contain;" onerror="this.style.display='none'" />
+                    <div>
+                        <h2>AMERICABLE — REPORTE DE CIERRE DE CAJA</h2>
+                        <div>Periodo: <b>${startDate}</b> al <b>${endDate}</b></div>
+                    </div>
                 </div>
                 <div style="text-align:right">
                     <div>Impreso: ${new Date().toLocaleString('es-NI', { timeZone: 'America/Managua', hour12: true })}</div>
@@ -502,8 +505,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
 
             <div class="grid">
                 <div class="box">Saldo Inicial:<br><b>${fmt(resumen.saldo_inicial)}</b></div>
-                <div class="box">Facturación:<br><b>${fmt(resumen.total_facturacion)}</b></div>
-                <div class="box">Abonos:<br><b>${fmt(resumen.total_abonos)}</b></div>
+                <div class="box">Facturación:<br><b>${fmt(Number(resumen.total_facturacion || 0) + Number(resumen.total_abonos || 0))}</b></div>
                 <div class="box">Otras Entradas:<br><b>${fmt(resumen.total_otras_entradas)}</b></div>
                 <div class="box">Total Recaudado:<br><b>${fmt(resumen.total_ingresos)}</b></div>
                 <div class="box">Total Gastos:<br><b>${fmt(resumen.total_gastos)}</b></div>
@@ -513,12 +515,11 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
 
             <h3>1. Desglose por Cajero</h3>
             <table>
-                <thead><tr><th>Cajero</th><th class="num">Facturación</th><th class="num">Abonos</th><th class="num">Otras Entradas</th><th class="num">Total Ingresos</th><th class="num">Gastos</th><th class="num">Subtotal Neto</th></tr></thead>
-                <tbody>${rowsCajeros || '<tr><td colspan="7">Sin movimientos</td></tr>'}</tbody>
+                <thead><tr><th>Cajero</th><th class="num">Facturación</th><th class="num">Otras Entradas</th><th class="num">Total Ingresos</th><th class="num">Gastos</th><th class="num">Subtotal Neto</th></tr></thead>
+                <tbody>${rowsCajeros || '<tr><td colspan="6">Sin movimientos</td></tr>'}</tbody>
                 <tfoot><tr>
                     <td><b>TOTALES</b></td>
-                    <td class="num"><b>${fmt(totalesCajeros.facturacion)}</b></td>
-                    <td class="num"><b>${fmt(totalesCajeros.abonos)}</b></td>
+                    <td class="num"><b>${fmt(totalesCajeros.facturacion + totalesCajeros.abonos)}</b></td>
                     <td class="num"><b>${fmt(totalesCajeros.otras_entradas)}</b></td>
                     <td class="num"><b>${fmt(totalesCajeros.total_ingresos)}</b></td>
                     <td class="num"><b>${fmt(totalesCajeros.gastos)}</b></td>
@@ -639,11 +640,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                         </StatCard>
                         <StatCard $border="rgba(16,185,129,0.25)">
                             <StatLabel $color="#34d399"><FaReceipt /> Facturación</StatLabel>
-                            <StatValue $color="#34d399">{fmt(resumen.total_facturacion)}</StatValue>
-                        </StatCard>
-                        <StatCard $border="rgba(59,130,246,0.25)">
-                            <StatLabel $color="#60a5fa"><FaPlusCircle /> Abonos</StatLabel>
-                            <StatValue $color="#60a5fa">{fmt(resumen.total_abonos)}</StatValue>
+                            <StatValue $color="#34d399">{fmt(Number(resumen.total_facturacion || 0) + Number(resumen.total_abonos || 0))}</StatValue>
                         </StatCard>
                         <StatCard $border="rgba(14,165,233,0.25)">
                             <StatLabel $color="#38bdf8"><FaPlusCircle /> Otras Entradas</StatLabel>
@@ -696,7 +693,6 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                                 <tr>
                                     <th>Cajero</th>
                                     <th style={{ textAlign: 'right' }}>Facturación</th>
-                                    <th style={{ textAlign: 'right' }}>Abonos</th>
                                     <th style={{ textAlign: 'right' }}>Otras Entradas</th>
                                     <th style={{ textAlign: 'right' }}>Total Ingresos</th>
                                     <th style={{ textAlign: 'right' }}>Gastos</th>
@@ -706,7 +702,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                             </thead>
                             <tbody>
                                 {porUsuario.length === 0 ? (
-                                    <tr><td colSpan="8" style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>Sin movimientos en este periodo</td></tr>
+                                    <tr><td colSpan="7" style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>Sin movimientos en este periodo</td></tr>
                                 ) : porUsuario.map((u, i) => {
                                     const ing = Number(u.total_ingresos ?? u.total) || 0;
                                     const pct = resumen.total_ingresos > 0 ? ((ing / resumen.total_ingresos) * 100).toFixed(1) : '0.0';
@@ -716,8 +712,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                                                 <div style={{ fontWeight: 700, color: '#f8fafc' }}>{u.username}</div>
                                                 {u.full_name && u.full_name !== u.username && <small style={{ color: '#64748b' }}>{u.full_name}</small>}
                                             </td>
-                                            <td style={{ textAlign: 'right' }}>{fmt(u.facturacion)}</td>
-                                            <td style={{ textAlign: 'right', color: '#60a5fa' }}>{fmt(u.abonos)}</td>
+                                            <td style={{ textAlign: 'right' }}>{fmt(Number(u.facturacion || 0) + Number(u.abonos || 0))}</td>
                                             <td style={{ textAlign: 'right', color: '#38bdf8', fontWeight: u.otras_entradas > 0 ? 700 : 400 }}>{fmt(u.otras_entradas)}</td>
                                             <td style={{ textAlign: 'right', color: '#4ade80', fontWeight: 700 }}>{fmt(ing)}</td>
                                             <td style={{ textAlign: 'right', color: '#f87171' }}>{fmt(u.gastos)}</td>
@@ -731,8 +726,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                                 <tfoot>
                                     <tr>
                                         <td>TOTALES (CUADRE)</td>
-                                        <td style={{ textAlign: 'right' }}>{fmt(totalesCajeros.facturacion)}</td>
-                                        <td style={{ textAlign: 'right' }}>{fmt(totalesCajeros.abonos)}</td>
+                                        <td style={{ textAlign: 'right' }}>{fmt(totalesCajeros.facturacion + totalesCajeros.abonos)}</td>
                                         <td style={{ textAlign: 'right' }}>{fmt(totalesCajeros.otras_entradas)}</td>
                                         <td style={{ textAlign: 'right', color: '#4ade80' }}>{fmt(totalesCajeros.total_ingresos)}</td>
                                         <td style={{ textAlign: 'right', color: '#f87171' }}>{fmt(totalesCajeros.gastos)}</td>
@@ -923,9 +917,9 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
             )}
 
             {/* Modal Confirmación Guardar Cierre */}
-            {showSaveModal && (
+            {showSaveModal && createPortal(
                 <div style={{
-                    position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.8)', backdropFilter: 'blur(6px)',
+                    position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.82)', backdropFilter: 'blur(6px)',
                     zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
                 }}>
                     <div style={{
@@ -933,7 +927,7 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                         padding: '1.5rem', width: '100%', maxWidth: '460px', color: '#f8fafc'
                     }}>
                         <h3 style={{ marginTop: 0 }}>Confirmar Cierre Diario ({startDate})</h3>
-                        <p style={{ fontSize: '0.88rem', color: '#94a3b8' }}>
+                        <p style={{ fontSize: '0.92rem', color: '#cbd5e1' }}>
                             Se guardará un registro histórico e inmutable con <b>{fmt(resumen.total_ingresos)}</b> en ingresos,
                             <b> {fmt(resumen.total_gastos)}</b> en gastos y <b>{fmt(resumen.total_neto_esperado)}</b> de neto esperado.
                         </p>
@@ -954,7 +948,8 @@ const CashClosingSection = ({ dailyClosing, startDate, endDate, loading, onClosi
                             </Btn>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </SectionBox>
     );

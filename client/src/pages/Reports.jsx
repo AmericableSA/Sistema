@@ -266,20 +266,21 @@ const Card = styled.div`
 `;
 
 const Label = styled.div`
-  font-size: 0.76rem;
+  font-size: 0.84rem;
   font-weight: 700;
   color: ${p => p.$color || '#94a3b8'};
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   display: flex;
   align-items: center;
   gap: 0.45rem;
 `;
 
 const Value = styled.div`
-  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-size: clamp(1.65rem, 3.2vw, 2.2rem);
   font-weight: 800;
   color: ${p => p.$color || '#f8fafc'};
+  font-variant-numeric: tabular-nums;
 `;
 
 const SectionHeader = styled.div`
@@ -315,16 +316,17 @@ const StyledTable = styled.table`
   border-collapse: collapse;
   min-width: 680px;
   th, td {
-    padding: 0.8rem 0.9rem;
+    padding: 0.85rem 1rem;
     text-align: left;
-    color: #cbd5e1;
-    font-size: 0.85rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+    font-size: 0.93rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-variant-numeric: tabular-nums;
   }
   th {
-    background: rgba(15, 23, 42, 0.8);
+    background: rgba(15, 23, 42, 0.85);
     color: #94a3b8;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     font-weight: 700;
@@ -571,7 +573,15 @@ const Reports = () => {
                     <BackBtn onClick={() => navigate('/dashboard')}>
                         <FaArrowLeft /> Volver al Panel
                     </BackBtn>
-                    <TitleHeader>Centro de Reportes</TitleHeader>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                        <img
+                            src="/logo.png"
+                            alt="Americable"
+                            style={{ height: 38, width: 'auto', objectFit: 'contain' }}
+                            onError={e => { e.currentTarget.style.display = 'none'; }}
+                        />
+                        <TitleHeader>Centro de Reportes</TitleHeader>
+                    </div>
                 </TitleBlock>
 
                 <ControlsRow>
