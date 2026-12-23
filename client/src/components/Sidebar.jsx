@@ -1,15 +1,22 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import styled from 'styled-components';
+import {
+    FaHome, FaCashRegister, FaUsers, FaClipboardList, FaBoxes,
+    FaChartBar, FaUserShield, FaFileInvoiceDollar, FaBroadcastTower,
+    FaSignOutAlt, FaChevronLeft, FaChevronRight, FaEllipsisH
+} from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 
-const NAV_ITEMS = [
-    { label: 'Menú Principal', path: '/', icon: '🏠', roles: null },
-    { label: 'Facturación / Caja', path: '/billing', icon: '💳', roles: ['admin', 'office', 'oficina', 'collector'] },
-    { label: 'Clientes', path: '/clients', icon: '👥', roles: ['admin', 'office', 'oficina', 'technician'] },
-    { label: 'Trámites', path: '/movements', icon: '📋', roles: ['admin', 'office', 'collector'] },
-    { label: 'Inventario', path: '/inventory', icon: '📦', roles: ['admin'] },
-    { label: 'Reportes', path: '/reports', icon: '📊', roles: ['admin'] },
-    { label: 'Usuarios', path: '/users', icon: '🔐', roles: ['admin'] },
+export const NAV_ITEMS = [
+    { label: 'Menú Principal', short: 'Inicio', path: '/', icon: <FaHome />, roles: null },
+    { label: 'Facturación / Caja', short: 'Caja', path: '/billing', icon: <FaCashRegister />, roles: ['admin', 'office', 'oficina', 'collector'] },
+    { label: 'Clientes', short: 'Clientes', path: '/clients', icon: <FaUsers />, roles: ['admin', 'office', 'oficina', 'technician'] },
+    { label: 'Trámites', short: 'Trámites', path: '/movements', icon: <FaClipboardList />, roles: ['admin', 'office', 'collector'] },
+    { label: 'Facturas Prov.', short: 'Prov.', path: '/invoices', icon: <FaFileInvoiceDollar />, roles: ['admin', 'cajero'] },
+    { label: 'Inventario', short: 'Bodega', path: '/inventory', icon: <FaBoxes />, roles: ['admin'] },
+    { label: 'Reportes', short: 'Reportes', path: '/reports', icon: <FaChartBar />, roles: ['admin'] },
+    { label: 'Usuarios', short: 'Usuarios', path: '/users', icon: <FaUserShield />, roles: ['admin'] }
 ];
 
 const ROLE_LABELS = {
@@ -20,20 +27,88 @@ const ROLE_LABELS = {
     office: 'Oficina',
     bodeguero: 'Bodeguero',
     collector: 'Cobrador',
-    technician: 'Técnico',
+    technician: 'Técnico'
 };
 
-const Sidebar = ({ isOpen, onClose }) => {
+const MobileNavWrap = styled.nav`
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(18px);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+  @media (min-width: 768px) {
+    display: none;
+  }
+`;
+
+const MobileTab = styled(Link)`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  gap: 0.2rem;
+  text-decoration: none;
+  color: ${p => p.$active ? '#60a5fa' : '#64748b'};
+  font-size: 0.68rem;
+  font-weight: ${p => p.$active ? 700 : 600};
+  svg { font-size: 1.1rem; }
+`;
+
+const MobileMoreBtn = styled.button`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  gap: 0.2rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #94a3b8;
+  font-size: 0.68rem;
+  font-weight: 600;
+  svg { font-size: 1.1rem; }
+`;
+
+export const MobileBottomBar = ({ onOpenMore }) => {
+    const location = useLocation();
+    const { user, hasRole } = useAuth();
+    if (!user) return null;
+
+    const visible = NAV_ITEMS.filter(i => !i.roles || hasRole(i.roles));
+    const primary = visible.slice(0, 4);
+
+    return (
+        <MobileNavWrap>
+            {primary.map(item => (
+                <MobileTab key={item.path} to={item.path} $active={location.pathname === item.path}>
+                    {item.icon}
+                    <span>{item.short}</span>
+                </MobileTab>
+            ))}
+            <MobileMoreBtn onClick={onOpenMore} aria-label="Abrir menú completo">
+                <FaEllipsisH />
+                <span>Más</span>
+            </MobileMoreBtn>
+        </MobileNavWrap>
+    );
+};
+
+const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse }) => {
     const location = useLocation();
     const { user, hasRole, logout } = useAuth();
 
     if (!user) return null;
 
-    const visibleItems = NAV_ITEMS.filter(item => {
-        if (!item.roles) return true;
-        return hasRole(item.roles);
-    });
-
+    const visibleItems = NAV_ITEMS.filter(item => !item.roles || hasRole(item.roles));
     const roleLabel = ROLE_LABELS[user?.role] || user?.role || 'Usuario';
     const initials = (user?.full_name || user?.username || 'U')
         .split(' ')
@@ -43,72 +118,80 @@ const Sidebar = ({ isOpen, onClose }) => {
         .toUpperCase();
 
     return (
-        <>
-            {/* Logo + Branding */}
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+            {/* Branding + Collapse */}
             <div style={{
-                padding: '1.25rem 1.5rem',
-                borderBottom: '1px solid rgba(255,255,255,0.05)',
+                padding: collapsed ? '1.1rem 0.75rem' : '1.15rem 1.25rem',
+                borderBottom: '1px solid rgba(255,255,255,0.06)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.75rem'
+                justifyContent: collapsed ? 'center' : 'space-between',
+                gap: '0.65rem'
             }}>
-                <div style={{
-                    width: '38px', height: '38px', borderRadius: '10px',
-                    background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '1.2rem', flexShrink: 0
-                }}>
-                    📡
-                </div>
-                <div>
-                    <h1 style={{
-                        margin: 0, fontSize: '1.1rem', fontWeight: 800,
-                        background: 'linear-gradient(90deg, #fff, #94a3b8)',
-                        WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-                        letterSpacing: '-0.5px', lineHeight: 1.2
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                    <div style={{
+                        width: 36, height: 36, borderRadius: 10,
+                        background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        color: 'white', fontSize: '1rem', flexShrink: 0
                     }}>
-                        AMERI-CABLE
-                    </h1>
-                    <span style={{ fontSize: '0.65rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                        Sistema de Gestión
-                    </span>
+                        <FaBroadcastTower />
+                    </div>
+                    {!collapsed && (
+                        <div style={{ minWidth: 0 }}>
+                            <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#f8fafc', lineHeight: 1.15 }}>AMERI-CABLE</h1>
+                            <span style={{ fontSize: '0.64rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Gestión POS</span>
+                        </div>
+                    )}
                 </div>
+                {onToggleCollapse && (
+                    <button
+                        onClick={onToggleCollapse}
+                        title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
+                        style={{
+                            background: 'rgba(255,255,255,0.06)', border: 'none', color: '#94a3b8',
+                            width: 28, height: 28, borderRadius: 8, cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center'
+                        }}
+                    >
+                        {collapsed ? <FaChevronRight size={11} /> : <FaChevronLeft size={11} />}
+                    </button>
+                )}
             </div>
 
             {/* Usuario activo */}
-            <div style={{
-                padding: '1rem 1.5rem',
-                margin: '0.5rem 0.75rem',
-                borderRadius: '12px',
-                background: 'rgba(59, 130, 246, 0.08)',
-                border: '1px solid rgba(59, 130, 246, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem'
-            }}>
+            {!collapsed && (
                 <div style={{
-                    width: '36px', height: '36px', borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #3b82f6, #6366f1)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '0.9rem', fontWeight: 800, color: 'white', flexShrink: 0
+                    padding: '0.75rem 1rem',
+                    margin: '0.65rem 0.75rem',
+                    borderRadius: 12,
+                    background: 'rgba(59, 130, 246, 0.08)',
+                    border: '1px solid rgba(59, 130, 246, 0.18)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.7rem'
                 }}>
-                    {initials}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                    <p style={{
-                        margin: 0, fontSize: '0.88rem', fontWeight: 700, color: 'white',
-                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+                    <div style={{
+                        width: 34, height: 34, borderRadius: '50%',
+                        background: 'linear-gradient(135deg, #3b82f6, #6366f1)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '0.82rem', fontWeight: 800, color: 'white', flexShrink: 0
                     }}>
-                        {user.full_name || user.username}
-                    </p>
-                    <span style={{ fontSize: '0.7rem', color: '#34d399', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>
-                        {roleLabel}
-                    </span>
+                        {initials}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <p style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {user.full_name || user.username}
+                        </p>
+                        <span style={{ fontSize: '0.68rem', color: '#34d399', textTransform: 'uppercase', fontWeight: 700 }}>
+                            {roleLabel}
+                        </span>
+                    </div>
                 </div>
-            </div>
+            )}
 
             {/* Navegación */}
-            <nav style={{ flex: 1, overflowY: 'auto', padding: '0.5rem 0' }}>
+            <nav style={{ flex: 1, overflowY: 'auto', padding: '0.35rem 0' }}>
                 {visibleItems.map(item => {
                     const isActive = location.pathname === item.path;
                     return (
@@ -116,83 +199,59 @@ const Sidebar = ({ isOpen, onClose }) => {
                             key={item.path}
                             to={item.path}
                             onClick={onClose}
+                            title={collapsed ? item.label : undefined}
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
-                                padding: '0.75rem 1.25rem',
-                                margin: '0.2rem 0.75rem',
-                                borderRadius: '12px',
+                                justifyContent: collapsed ? 'center' : 'flex-start',
+                                padding: collapsed ? '0.75rem' : '0.7rem 1rem',
+                                margin: '0.2rem 0.65rem',
+                                borderRadius: 12,
                                 textDecoration: 'none',
-                                gap: '0.85rem',
-                                color: isActive ? '#fff' : '#94A3B8',
-                                backgroundColor: isActive ? 'rgba(52, 211, 153, 0.12)' : 'transparent',
-                                borderLeft: isActive ? '3px solid #34d399' : '3px solid transparent',
-                                transition: 'all 0.2s ease',
-                                fontWeight: isActive ? 700 : 400,
-                                fontSize: '0.92rem',
-                            }}
-                            onMouseEnter={e => {
-                                if (!isActive) {
-                                    e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.05)';
-                                    e.currentTarget.style.color = '#e2e8f0';
-                                }
-                            }}
-                            onMouseLeave={e => {
-                                if (!isActive) {
-                                    e.currentTarget.style.backgroundColor = 'transparent';
-                                    e.currentTarget.style.color = '#94A3B8';
-                                }
+                                gap: '0.8rem',
+                                color: isActive ? '#f8fafc' : '#94a3b8',
+                                backgroundColor: isActive ? 'rgba(59, 130, 246, 0.16)' : 'transparent',
+                                borderLeft: isActive && !collapsed ? '3px solid #3b82f6' : '3px solid transparent',
+                                transition: 'all 0.18s ease',
+                                fontWeight: isActive ? 700 : 500,
+                                fontSize: '0.88rem'
                             }}
                         >
-                            <span style={{ fontSize: '1.1rem', minWidth: '20px', textAlign: 'center' }}>
+                            <span style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', color: isActive ? '#60a5fa' : 'inherit' }}>
                                 {item.icon}
                             </span>
-                            <span>{item.label}</span>
-                            {isActive && (
-                                <span style={{
-                                    marginLeft: 'auto', width: '6px', height: '6px',
-                                    background: '#34d399', borderRadius: '50%', flexShrink: 0
-                                }} />
-                            )}
+                            {!collapsed && <span>{item.label}</span>}
                         </Link>
                     );
                 })}
             </nav>
 
-            {/* Cerrar Sesión */}
-            <div style={{ padding: '1rem 0.75rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+            {/* Cerrar sesión */}
+            <div style={{ padding: '0.75rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
                 <button
                     onClick={logout}
+                    title="Cerrar sesión"
                     style={{
                         width: '100%',
-                        padding: '0.75rem 1rem',
-                        borderRadius: '12px',
-                        border: '1px solid rgba(239, 68, 68, 0.3)',
-                        color: '#f87171',
-                        background: 'rgba(239, 68, 68, 0.07)',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s',
-                        fontWeight: 600,
-                        fontSize: '0.9rem',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '0.5rem',
-                        fontFamily: 'inherit'
-                    }}
-                    onMouseEnter={e => {
-                        e.currentTarget.style.background = 'rgba(239, 68, 68, 0.15)';
-                        e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)';
-                    }}
-                    onMouseLeave={e => {
-                        e.currentTarget.style.background = 'rgba(239, 68, 68, 0.07)';
-                        e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)';
+                        justifyContent: collapsed ? 'center' : 'flex-start',
+                        gap: '0.65rem',
+                        padding: '0.65rem 0.9rem',
+                        borderRadius: 10,
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        color: '#f87171',
+                        fontWeight: 700,
+                        fontSize: '0.85rem',
+                        cursor: 'pointer'
                     }}
                 >
-                    🚪 Cerrar Sesión
+                    <FaSignOutAlt />
+                    {!collapsed && <span>Cerrar Sesión</span>}
                 </button>
             </div>
-        </>
+        </div>
     );
 };
 

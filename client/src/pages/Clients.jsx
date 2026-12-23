@@ -1,18 +1,39 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+    FaFileExcel, FaCity, FaUpload, FaMapMarkedAlt, FaHistory, FaPlus,
+    FaSearch, FaEdit, FaTrash, FaFileInvoiceDollar, FaChevronLeft,
+    FaChevronRight, FaUsers
+} from 'react-icons/fa';
 import ClientModal from '../components/ClientModal';
-import CustomAlert from '../components/CustomAlert';
-import ConfirmModal from '../components/ConfirmModal';
 import HistoryModal from '../components/HistoryModal';
 import ZoneModal from '../components/ZoneModal';
 import BulkUploadModal from '../components/BulkUploadModal';
 import CityManagerModal from '../components/CityManagerModal';
 import eventBus from '../utils/eventBus';
 import { useAuth } from '../context/AuthContext';
+import {
+    Card, Button, Badge, Input, Select, Modal, SkeletonLoader, ResponsiveTable, Tabular
+} from '../components/ui';
+import { useToast } from '../components/ui/ToastContext';
+
+const STATUS_META = {
+    active: { label: 'Activo', variant: 'success' },
+    suspended: { label: 'Cortado', variant: 'danger' },
+    disconnected_by_request: { label: 'Desc. Solicitud', variant: 'purple' },
+    promotions: { label: 'Promoción', variant: 'purple' },
+    courtesy: { label: 'Cortesía', variant: 'primary' },
+    provider: { label: 'Proveedor', variant: 'warning' },
+    office: { label: 'Oficina', variant: 'primary' }
+};
 
 const Clients = () => {
+    const toast = useToast();
+    const { user } = useAuth();
+
     const [clients, setClients] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [exporting, setExporting] = useState(false);
+    const [deleting, setDeleting] = useState(false);
 
     const [showModal, setShowModal] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
@@ -21,8 +42,7 @@ const Clients = () => {
     const [showUploadModal, setShowUploadModal] = useState(false);
     const [showCityModal, setShowCityModal] = useState(false);
     const [selectedClient, setSelectedClient] = useState(null);
-    const [alert, setAlert] = useState({ show: false, title: '', message: '', type: 'info' });
-    const [confirmDelete, setConfirmDelete] = useState({ show: false, id: null });
+    const [confirmDelete, setConfirmDelete] = useState({ show: false, client: null });
 
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -32,93 +52,89 @@ const Clients = () => {
     const [collectors, setCollectors] = useState([]);
 
     const [currentPage, setCurrentPage] = useState(1);
-    const [itemsPerPage, setItemsPerPage] = useState(30);
+    const [itemsPerPage] = useState(30);
     const [totalPages, setTotalPages] = useState(1);
     const [totalClients, setTotalClients] = useState(0);
 
-    const { user } = useAuth();
+    const authHeaders = useCallback(() => {
+        const token = localStorage.getItem('token');
+        return token ? { Authorization: `Bearer ${token}` } : {};
+    }, []);
 
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedSearch(search);
-            if (search !== debouncedSearch) setCurrentPage(1);
-        }, 500);
+            setCurrentPage(1);
+        }, 400);
         return () => clearTimeout(timer);
     }, [search]);
 
-    // Recarga Global
+    useEffect(() => {
+        fetch('/api/users', { headers: authHeaders() })
+            .then(res => (res.ok ? res.json() : []))
+            .then(data => setCollectors(Array.isArray(data) ? data : []))
+            .catch(() => setCollectors([]));
+    }, [authHeaders]);
+
+    const fetchClients = useCallback(async (page = 1) => {
+        setLoading(true);
+        try {
+            const params = new URLSearchParams({
+                page: String(page),
+                limit: String(itemsPerPage),
+                search: debouncedSearch,
+                start_letter: letterFilter,
+                status: statusFilter,
+                collector_id: collectorFilter
+            });
+
+            const res = await fetch(`/api/clients?${params.toString()}`, {
+                cache: 'no-store',
+                headers: authHeaders()
+            });
+            if (!res.ok) throw new Error('Error en el servidor');
+            const data = await res.json();
+
+            if (data.clients) {
+                setClients(data.clients);
+                setTotalPages(data.totalPages || 1);
+                setTotalClients(data.total || 0);
+            } else {
+                setClients(Array.isArray(data) ? data : []);
+            }
+        } catch (err) {
+            console.error(err);
+            toast.error('No se pudieron cargar los clientes.');
+            setClients([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [itemsPerPage, debouncedSearch, letterFilter, statusFilter, collectorFilter, authHeaders, toast]);
+
+    useEffect(() => {
+        fetchClients(currentPage);
+    }, [currentPage, fetchClients]);
+
     useEffect(() => {
         const unsubscribe = eventBus.subscribe('GLOBAL_REFRESH', () => {
             fetchClients(currentPage);
         });
         return () => unsubscribe();
-    }, [currentPage, debouncedSearch, letterFilter, statusFilter, collectorFilter, itemsPerPage]);
-
-    useEffect(() => {
-        fetch('/api/users')
-            .then(res => res.json())
-            .then(data => setCollectors(data))
-            .catch(err => console.error('Error al obtener colectores:', err));
-    }, []);
-
-    const isViewActive = showModal || showHistory || showZoneModal || showUploadModal;
-
-    const fetchClients = async (page = 1) => {
-        setLoading(true);
-        try {
-            const params = new URLSearchParams({
-                page: page,
-                limit: itemsPerPage,
-                search: debouncedSearch,
-                start_letter: letterFilter,
-                status: statusFilter,
-                collector_id: collectorFilter
-            });
-
-            const res = await fetch(`/api/clients?${params.toString()}`, { cache: 'no-store' });
-
-            if (!res.ok) throw new Error('Error en el servidor');
-
-            const data = await res.json();
-
-            if (data.clients) {
-                setClients(data.clients);
-                setTotalPages(data.totalPages);
-                setCurrentPage(data.currentPage);
-                setTotalClients(data.total);
-            } else {
-                setClients(data);
-            }
-        } catch (err) {
-            console.error(err);
-            setAlert({ show: true, type: 'error', title: 'Error de Conexión', message: 'No se pudieron cargar los clientes.' });
-            setClients([]);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchClients(currentPage);
-    }, [currentPage, itemsPerPage, debouncedSearch, letterFilter, statusFilter, collectorFilter]);
-
-    const handleDelete = (id) => {
-        setConfirmDelete({ show: true, id });
-    };
+    }, [currentPage, fetchClients]);
 
     const handleExport = async () => {
+        if (exporting) return;
+        setExporting(true);
         try {
-            setAlert({ show: true, type: 'info', title: 'Exportando...', message: 'Generando archivo Excel, por favor espere.' });
-
             const params = new URLSearchParams({
                 search: debouncedSearch,
                 start_letter: letterFilter,
                 status: statusFilter,
                 collector_id: collectorFilter
             });
-
-            const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/clients/export-xls?${params.toString()}`);
-
+            const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/clients/export-xls?${params.toString()}`, {
+                headers: authHeaders()
+            });
             if (!res.ok) throw new Error('Error al generar reporte');
 
             const blob = await res.blob();
@@ -130,71 +146,164 @@ const Clients = () => {
             a.click();
             window.URL.revokeObjectURL(url);
             document.body.removeChild(a);
-
-            setAlert({ show: true, type: 'success', title: 'Éxito', message: 'Reporte descargado correctamente.' });
+            toast.success('Reporte de clientes descargado.');
         } catch (error) {
             console.error(error);
-            setAlert({ show: true, type: 'error', title: 'Error', message: 'No se pudo exportar el archivo. Intente nuevamente.' });
+            toast.error('No se pudo exportar el archivo Excel.');
+        } finally {
+            setExporting(false);
         }
     };
 
     const confirmDeleteAction = async () => {
-        if (!confirmDelete.id) return;
+        if (!confirmDelete.client || deleting) return;
+        setDeleting(true);
         try {
-            await fetch(`/api/clients/${confirmDelete.id}`, { method: 'DELETE' });
+            const res = await fetch(`/api/clients/${confirmDelete.client.id}`, {
+                method: 'DELETE',
+                headers: authHeaders()
+            });
+            if (!res.ok) throw new Error('Error eliminando cliente');
+            toast.success('Cliente eliminado correctamente.');
+            setConfirmDelete({ show: false, client: null });
             fetchClients(currentPage);
-            setAlert({ show: true, type: 'success', title: 'Eliminado', message: 'Cliente eliminado correctamente.' });
         } catch (err) {
-            setAlert({ show: true, type: 'error', title: 'Error', message: 'No se pudo eliminar.' });
+            toast.error('No se pudo eliminar el cliente.');
         } finally {
-            setConfirmDelete({ show: false, id: null });
+            setDeleting(false);
         }
     };
 
-    return (
-        <div className="page-container">
-
-            <div className="animate-entry page-header">
+    const columns = useMemo(() => [
+        {
+            key: 'full_name',
+            label: 'Cliente',
+            render: (c) => (
                 <div>
-                    <h1>Gestión de Clientes</h1>
-                    <p>Base de datos de servicio (Tarifas, Zonas y Estados).</p>
+                    <div style={{ fontWeight: 700, color: '#f8fafc' }}>{c.full_name}</div>
+                    <div style={{ fontSize: '0.76rem', color: '#94a3b8' }}>{c.address_street || 'Sin dirección'}</div>
+                </div>
+            )
+        },
+        {
+            key: 'contract_number',
+            label: 'Contrato',
+            render: (c) => <Tabular style={{ color: '#60a5fa', fontWeight: 700 }}>{c.contract_number || '—'}</Tabular>
+        },
+        {
+            key: 'zone_name',
+            label: 'Zona / Tel.',
+            render: (c) => (
+                <div>
+                    <div>{c.zone_name || 'General'}</div>
+                    <div className="tabular-nums" style={{ fontSize: '0.76rem', color: '#94a3b8' }}>{c.phone_primary || '—'}</div>
+                </div>
+            )
+        },
+        {
+            key: 'last_paid_month',
+            label: 'Vencimiento',
+            render: (c) => (
+                <Tabular>
+                    {c.last_paid_month ? c.last_paid_month.split('T')[0].split('-').reverse().join('/') : '—'}
+                </Tabular>
+            )
+        },
+        {
+            key: 'status',
+            label: 'Estado',
+            render: (c) => {
+                const meta = STATUS_META[c.status] || { label: c.status || 'Otro', variant: 'muted' };
+                return <Badge $variant={meta.variant}>{meta.label}</Badge>;
+            }
+        },
+        {
+            key: 'actions',
+            label: 'Acciones',
+            align: 'right',
+            render: (c) => (
+                <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={<FaHistory />}
+                        title="Historial"
+                        onClick={() => { setSelectedClient(c); setInitialHistoryTab('logs'); setShowHistory(true); }}
+                    />
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={<FaFileInvoiceDollar />}
+                        title="Facturas"
+                        onClick={() => { setSelectedClient(c); setInitialHistoryTab('invoices'); setShowHistory(true); }}
+                    />
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<FaEdit />}
+                        onClick={() => { setSelectedClient(c); setShowModal(true); }}
+                    >
+                        Editar
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="danger"
+                        icon={<FaTrash />}
+                        title="Eliminar"
+                        onClick={() => setConfirmDelete({ show: true, client: c })}
+                    />
+                </div>
+            )
+        }
+    ], []);
+
+    const isViewActive = showModal || showHistory || showZoneModal || showUploadModal;
+
+    return (
+        <div className="page-container" style={{ padding: 'clamp(0.75rem, 2.2vw, 2rem)', paddingBottom: '5.5rem', maxWidth: '1440px', margin: '0 auto' }}>
+            {/* Header */}
+            <Card style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '1rem',
+                marginBottom: '1.25rem'
+            }}>
+                <div>
+                    <h1 style={{ fontSize: 'clamp(1.35rem, 3vw, 1.9rem)', margin: 0, color: '#f8fafc', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <FaUsers color="#3b82f6" /> Gestión de Clientes
+                    </h1>
+                    <p style={{ margin: '0.2rem 0 0', color: '#94a3b8', fontSize: '0.86rem' }}>
+                        Base de datos de servicio ({totalClients} registros)
+                    </p>
                 </div>
 
-                <div className="header-actions">
-                    <button
-                        className="btn-dark-glow"
-                        onClick={handleExport}
-                        style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399' }}
-                    >
-                        Exportar Excel
-                    </button>
-
-                    <button
-                        className="btn-dark-glow"
-                        onClick={() => setShowCityModal(true)}
-                        style={{ background: 'rgba(236, 72, 153, 0.1)', border: '1px solid rgba(236, 72, 153, 0.3)', color: '#f472b6' }}
-                    >
-                        Gestionar Ciudades
-                    </button>
-
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <Button size="sm" variant="success" loading={exporting} icon={<FaFileExcel />} onClick={handleExport}>
+                        Excel
+                    </Button>
+                    <Button size="sm" variant="ghost" icon={<FaCity />} onClick={() => setShowCityModal(true)}>
+                        Ciudades
+                    </Button>
+                    <Button size="sm" variant="ghost" icon={<FaMapMarkedAlt />} onClick={() => setShowZoneModal(true)}>
+                        Zonas
+                    </Button>
                     {user?.role === 'admin' && (
-                        <button className="btn-dark-glow" onClick={() => setShowUploadModal(true)} style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399' }}>
+                        <Button size="sm" variant="ghost" icon={<FaUpload />} onClick={() => setShowUploadModal(true)}>
                             Carga Masiva
-                        </button>
+                        </Button>
                     )}
-                    <button className="btn-dark-glow" onClick={() => setShowZoneModal(true)} style={{ background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-                        Gestionar Zonas
-                    </button>
-                    <button className="btn-dark-glow" onClick={() => { setSelectedClient(null); setShowHistory(true); }} style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.3)' }}>
-                        Historial Global
-                    </button>
-                    <button className="btn-dark-glow" onClick={() => { setSelectedClient(null); setShowModal(true); }} style={{ padding: '0.8rem 1.5rem' }}>
-                        + NUEVO CLIENTE
-                    </button>
+                    <Button size="sm" variant="ghost" icon={<FaHistory />} onClick={() => { setSelectedClient(null); setShowHistory(true); }}>
+                        Historial
+                    </Button>
+                    <Button size="sm" variant="primary" icon={<FaPlus />} onClick={() => { setSelectedClient(null); setShowModal(true); }}>
+                        Nuevo Cliente
+                    </Button>
                 </div>
-            </div>
+            </Card>
 
-            {/* Modals & Alerts */}
+            {/* Sub-Modals */}
             {showCityModal && <CityManagerModal onClose={() => setShowCityModal(false)} />}
             {showZoneModal && <ZoneModal onClose={() => setShowZoneModal(false)} />}
             {showModal && (
@@ -204,7 +313,7 @@ const Clients = () => {
                     onSave={() => {
                         setShowModal(false);
                         fetchClients(currentPage);
-                        setAlert({ show: true, type: 'success', title: 'Guardado', message: 'Información actualizada.' });
+                        toast.success('Información del cliente guardada.');
                     }}
                 />
             )}
@@ -222,213 +331,109 @@ const Clients = () => {
                     onUpload={() => {
                         setShowUploadModal(false);
                         fetchClients(1);
-                        setAlert({ show: true, type: 'success', title: 'Carga Completa', message: 'Los clientes han sido importados exitosamente.' });
+                        toast.success('Clientes importados exitosamente.');
                     }}
                 />
             )}
-            <ConfirmModal
+
+            <Modal
                 isOpen={confirmDelete.show}
-                title="¿Eliminar Cliente?"
-                message="Esta acción no se puede deshacer. Se perderá el historial asociado."
-                onConfirm={confirmDeleteAction}
-                onCancel={() => setConfirmDelete({ show: false, id: null })}
-                type="confirm"
-            />
-            <CustomAlert
-                isOpen={alert.show}
-                title={alert.title}
-                message={alert.message}
-                type={alert.type}
-                onClose={() => setAlert({ ...alert, show: false })}
-            />
+                onClose={() => setConfirmDelete({ show: false, client: null })}
+                title="Confirmar Eliminación"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setConfirmDelete({ show: false, client: null })}>Cancelar</Button>
+                        <Button variant="danger" loading={deleting} icon={<FaTrash />} onClick={confirmDeleteAction}>
+                            Eliminar Cliente
+                        </Button>
+                    </>
+                }
+            >
+                <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.92rem' }}>
+                    ¿Seguro que deseas eliminar a <strong>{confirmDelete.client?.full_name}</strong>? Esta acción no se puede deshacer.
+                </p>
+            </Modal>
 
             {!isViewActive && (
                 <>
-                    <div className="animate-entry" style={{ marginBottom: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-
-                        <div style={{ flex: 1, minWidth: '280px' }}>
-                            <input
-                                type="text"
-                                placeholder="🔍 Buscar Global (Nombre, Cédula, Contrato)..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                className="input-dark"
-                                style={{ height: '50px', fontSize: '1.1rem' }}
-                            />
+                    {/* Search & Filters */}
+                    <Card style={{ marginBottom: '1.25rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
+                            <div style={{ position: 'relative' }}>
+                                <FaSearch style={{ position: 'absolute', left: '0.9rem', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+                                <Input
+                                    type="text"
+                                    placeholder="Buscar por nombre, cédula o contrato..."
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    style={{ paddingLeft: '2.5rem' }}
+                                />
+                            </div>
+                            <Select value={collectorFilter} onChange={(e) => { setCollectorFilter(e.target.value); setCurrentPage(1); }}>
+                                <option value="">Todos los colectores</option>
+                                {collectors.map(c => <option key={c.id} value={c.id}>{c.full_name || c.username} (@{c.username})</option>)}
+                            </Select>
+                            <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}>
+                                <option value="all">Todos los estados</option>
+                                <option value="up_to_date">Al Día</option>
+                                <option value="in_arrears">En Mora</option>
+                                <option value="active">Activos (Todos)</option>
+                                <option value="suspended">Cortado por mora</option>
+                                <option value="disconnected_by_request">Desconexión a solicitud</option>
+                                <option value="promotions">Promociones</option>
+                                <option value="courtesy">Cortesía</option>
+                                <option value="provider">Proveedor</option>
+                            </Select>
                         </div>
 
-                        <select
-                            className="input-dark"
-                            style={{ flex: '1', minWidth: '150px', maxWidth: '280px', height: '50px' }}
-                            value={collectorFilter}
-                            onChange={(e) => {
-                                setCollectorFilter(e.target.value);
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <option value="">👤 Todos los Colectores</option>
-                            {collectors.map(c => (
-                                <option key={c.id} value={c.id}>👤 {c.username}</option>
+                        <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
+                            <Button size="sm" variant={letterFilter === '' ? 'primary' : 'ghost'} onClick={() => { setLetterFilter(''); setCurrentPage(1); }}>
+                                TODOS
+                            </Button>
+                            {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(char => (
+                                <Button
+                                    key={char}
+                                    size="sm"
+                                    variant={letterFilter === char ? 'primary' : 'ghost'}
+                                    onClick={() => { setLetterFilter(char); setCurrentPage(1); }}
+                                    style={{ minWidth: '34px', padding: '0.3rem 0.45rem' }}
+                                >
+                                    {char}
+                                </Button>
                             ))}
-                        </select>
+                        </div>
+                    </Card>
 
-                        <select
-                            className="input-dark"
-                            style={{ flex: '1', minWidth: '150px', maxWidth: '280px', height: '50px' }}
-                            value={statusFilter}
-                            onChange={(e) => {
-                                setStatusFilter(e.target.value);
-                                setCurrentPage(1);
-                            }}
-                        >
-                            <option value="all">📁 Todos los Estados</option>
-                            <option value="up_to_date">✅ Al Día</option>
-                            <option value="in_arrears">⚠️ En Mora</option>
-                            <option value="active">🟢 Activos (Todos)</option>
-                            <option value="suspended">🔒 Cortado por mora</option>
-                            <option value="disconnected_by_request">🔌 Desconexión a Solicitud</option>
-                            <option value="promotions">🎁 Promociones</option>
-                            <option value="courtesy">🤝 Cortesía</option>
-                            <option value="provider">🏢 Proveedor</option>
-                        </select>
-                    </div>
+                    {/* Responsive Table (Web) / Cards (Mobile) */}
+                    {loading ? (
+                        <SkeletonLoader variant="table" rows={6} />
+                    ) : (
+                        <ResponsiveTable
+                            columns={columns}
+                            data={clients}
+                            keyExtractor={(c) => c.id}
+                            emptyTitle="No se encontraron clientes con estos filtros."
+                        />
+                    )}
 
-                    <div className="animate-entry" style={{
-                        display: 'flex', gap: '0.25rem', overflowX: 'auto', paddingBottom: '0.75rem', marginBottom: '1.5rem',
-                        borderBottom: '1px solid rgba(255,255,255,0.05)'
-                    }}>
-                        <button
-                            onClick={() => { setLetterFilter(''); setCurrentPage(1); }}
-                            className={`btn-letter ${letterFilter === '' ? 'active' : ''}`}
-                            style={{
-                                padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.9rem', fontWeight: 'bold',
-                                background: letterFilter === '' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                                color: letterFilter === '' ? 'white' : '#94a3b8',
-                                border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', whiteSpace: 'nowrap',
-                                transition: 'all 0.2s'
-                            }}
-                        >
-                            TODOS
-                        </button>
-                        {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(char => (
-                            <button
-                                key={char}
-                                onClick={() => { setLetterFilter(char); setCurrentPage(1); }}
-                                className={`btn-letter ${letterFilter === char ? 'active' : ''}`}
-                                style={{
-                                    minWidth: '36px',
-                                    padding: '0.5rem', borderRadius: '8px', fontSize: '0.9rem', fontWeight: 'bold',
-                                    background: letterFilter === char ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                                    color: letterFilter === char ? 'white' : '#94a3b8',
-                                    border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer',
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                {char}
-                            </button>
-                        ))}
-                    </div>
-
-                    {/* Clients Grid */}
-                    <div className="clients-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '2rem' }}>
-                        {loading ? <div style={{ color: 'white', width: '100%', textAlign: 'center', padding: '2rem' }}>Cargando Clientes...</div> :
-                            clients.length === 0 ? <div style={{ color: '#64748b', gridColumn: '1/-1', textAlign: 'center', padding: '2rem' }}>No se encontraron clientes con estos filtros.</div> :
-                                clients.map((c, i) => (
-                                    <div key={c.id} className="glass-card animate-entry" style={{ animationDelay: `${i * 0.05}s`, position: 'relative' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '1rem' }}>
-                                            <div>
-                                                <h3 style={{ fontSize: '1.2rem', color: 'white', marginBottom: '0.25rem' }}>{c.full_name}</h3>
-                                                <div style={{ color: '#94a3b8', fontSize: '0.9rem' }}>{c.address_street || 'Sin dirección'}</div>
-                                            </div>
-                                            <span style={{
-                                                padding: '0.25rem 0.75rem', borderRadius: '50px',
-                                                fontSize: '0.75rem', fontWeight: 700,
-                                                background: c.status === 'active' ? 'rgba(34, 197, 94, 0.2)' :
-                                                    c.status === 'suspended' ? 'rgba(239, 68, 68, 0.2)' :
-                                                        c.status === 'promotions' ? 'rgba(168, 85, 247, 0.2)' : // Purple
-                                                            c.status === 'courtesy' ? 'rgba(59, 130, 246, 0.2)' : // Blue
-                                                                c.status === 'provider' ? 'rgba(249, 115, 22, 0.2)' : // Orange
-                                                                    c.status === 'office' ? 'rgba(14, 165, 233, 0.2)' : // Sky
-                                                                        'rgba(148, 163, 184, 0.2)', // Default
-                                                color: c.status === 'active' ? '#4ade80' :
-                                                    c.status === 'suspended' ? '#f87171' :
-                                                        c.status === 'promotions' ? '#c084fc' :
-                                                            c.status === 'courtesy' ? '#60a5fa' :
-                                                                c.status === 'provider' ? '#fb923c' :
-                                                                    c.status === 'office' ? '#38bdf8' :
-                                                                        '#cbd5e1',
-                                                border: c.status === 'active' ? '1px solid #166534' :
-                                                    c.status === 'suspended' ? '1px solid #991b1b' :
-                                                        '1px solid rgba(255,255,255,0.1)'
-                                            }}>
-                                                {c.status === 'active' ? 'ACTIVO' :
-                                                    c.status === 'suspended' ? 'CORTADO' :
-                                                        c.status === 'promotions' ? 'PROMOCIÓN' :
-                                                            c.status === 'courtesy' ? 'CORTESÍA' :
-                                                                c.status === 'provider' ? 'PROVEEDOR' :
-                                                                    c.status === 'office' ? 'OFICINA' :
-                                                                        c.status === 'disconnected_by_request' ? 'DESCONEXIÓN SOL.' :
-                                                                            'OTRO'}
-                                            </span>
-                                        </div>
-
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '1.5rem' }}>
-                                            <div><span style={{ color: '#64748b' }}>Contrato:</span> {c.contract_number || '--'}</div>
-                                            <div><span style={{ color: '#64748b' }}>Tel:</span> {c.phone_primary || '--'}</div>
-                                            <div><span style={{ color: '#64748b' }}>Zona:</span> {c.zone_name || 'General'}</div>
-                                            <div><span style={{ color: '#64748b' }}>Vence:</span> {c.last_paid_month ? c.last_paid_month.split('T')[0].split('-').reverse().join('/') : '--'}</div>
-                                        </div>
-
-                                        <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto' }}>
-                                            <button onClick={() => { setSelectedClient(c); setShowHistory(true); }} className="btn-secondary" style={{ flex: '0 0 auto', padding: '0.5rem', background: 'rgba(99, 102, 241, 0.1)', color: '#818cf8', border: '1px solid rgba(99, 102, 241, 0.3)' }} title="Ver Bitácora de Cambios">
-                                                🕒 Historial
-                                            </button>
-                                            <button onClick={() => { setSelectedClient(c); setInitialHistoryTab('invoices'); setShowHistory(true); }} className="btn-secondary" style={{ flex: '0 0 auto', padding: '0.5rem', background: 'rgba(245, 158, 11, 0.1)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.3)' }} title="Ver Historial de Facturas">
-                                                🧾 Facturas
-                                            </button>
-                                            <button onClick={() => { setSelectedClient(c); setShowModal(true); }} className="btn-dark-glow" style={{ flex: 1, padding: '0.5rem' }}>
-                                                Editar
-                                            </button>
-                                            <button onClick={() => handleDelete(c.id)} className="btn-icon btn-delete" title="Eliminar">🗑️</button>
-                                        </div>
-                                    </div>
-                                ))}
-                    </div>
-
-                    {/* Pagination Controls */}
-                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', marginTop: '3rem', paddingBottom: '2rem' }}>
-                        <button
-                            className="btn-dark-glow"
-                            disabled={currentPage === 1}
-                            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                            style={{ opacity: currentPage === 1 ? 0.5 : 1, padding: '0.75rem 1.5rem' }}
-                        >
-                            ⬅️ Anterior
-                        </button>
-                        <span style={{ color: 'white', fontWeight: 'bold' }}>
-                            Página {currentPage} de {totalPages} ({totalClients} Resultados)
-                        </span>
-                        <button
-                            className="btn-dark-glow"
-                            disabled={currentPage === totalPages}
-                            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                            style={{ opacity: currentPage === totalPages ? 0.5 : 1, padding: '0.75rem 1.5rem' }}
-                        >
-                            Siguiente ➡️
-                        </button>
-                    </div>
-
-                    <style>{`
-                        @media (max-width: 768px) {
-                            .clients-grid { grid-template-columns: 1fr !important; }
-                        }
-                    `}</style>
+                    {/* Pagination */}
+                    {!loading && totalPages > 1 && (
+                        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.85rem', marginTop: '1.5rem' }}>
+                            <Button size="sm" variant="ghost" icon={<FaChevronLeft />} disabled={currentPage <= 1} onClick={() => setCurrentPage(p => Math.max(1, p - 1))}>
+                                Anterior
+                            </Button>
+                            <Tabular style={{ color: '#cbd5e1', fontSize: '0.86rem', fontWeight: 700 }}>
+                                Página {currentPage} de {totalPages} ({totalClients})
+                            </Tabular>
+                            <Button size="sm" variant="ghost" disabled={currentPage >= totalPages} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}>
+                                Siguiente <FaChevronRight />
+                            </Button>
+                        </div>
+                    )}
                 </>
             )}
-
         </div>
     );
 };
 
 export default Clients;
-

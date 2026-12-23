@@ -189,6 +189,9 @@ db.getConnection()
             if (updateRes.affectedRows > 0) {
                 log(`🔄 Data Fix: Standardized ${updateRes.affectedRows} old transactions to 'SUCCESS'`);
             }
+            // 14. Cash Closing & Audit Logs Migration
+            const { runCashClosingAndAuditMigration } = require('./database/run_cash_closing_migration');
+            await runCashClosingAndAuditMigration(conn);
         } catch (migErr) {
             log("⚠️ Migration Error: " + migErr.message);
         }

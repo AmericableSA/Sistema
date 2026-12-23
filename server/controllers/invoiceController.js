@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { logAudit } = require('../utils/auditLogger');
 
 // Create Invoice (Bill from Provider)
 exports.createInvoice = async (req, res) => {
@@ -118,6 +119,15 @@ exports.registerPayment = async (req, res) => {
         );
 
         await connection.commit();
+        await logAudit(db, req, {
+            action: 'PAGO_PROVEEDOR',
+            entityType: 'invoice',
+            entityId: invoice_id,
+            oldValues: { balance: parseFloat(invoice.balance), status: invoice.status },
+            newValues: { paid: payAmount, balance: newBalance, status: newStatus, reference_number: reference_number || null },
+            description: `Pago a proveedor factura #${invoice_id} por C$ ${payAmount.toFixed(2)}`,
+            userIdOverride: userId || 1
+        });
         res.json({ msg: 'Pago registrado exitosamente', new_balance: newBalance, status: newStatus });
 
     } catch (err) {

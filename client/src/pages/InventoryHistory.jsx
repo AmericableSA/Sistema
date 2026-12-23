@@ -1,92 +1,110 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FaArrowLeft, FaHistory, FaSearch } from 'react-icons/fa';
+import { Card, Button, Badge, Input, SkeletonLoader, ResponsiveTable, Tabular } from '../components/ui';
+import { useToast } from '../components/ui/ToastContext';
 
 const InventoryHistory = () => {
+    const navigate = useNavigate();
+    const toast = useToast();
     const [transactions, setTransactions] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [search, setSearch] = useState('');
+
+    const fetchTransactions = useCallback(async () => {
+        setLoading(true);
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch('/api/transactions', {
+                headers: token ? { Authorization: `Bearer ${token}` } : {}
+            });
+            const data = await response.json();
+            setTransactions(Array.isArray(data) ? data : []);
+        } catch {
+            toast.error('No se pudo cargar el historial de inventario.');
+            setTransactions([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [toast]);
 
     useEffect(() => {
         fetchTransactions();
-    }, []);
+    }, [fetchTransactions]);
 
-    const fetchTransactions = async () => {
-        try {
-            const response = await fetch('/api/transactions');
-            const data = await response.json();
-            setTransactions(data);
-            setLoading(false);
-        } catch (error) {
-            console.error("Error fetching transactions:", error);
-            setLoading(false);
+    const filtered = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return transactions;
+        return transactions.filter(t =>
+            String(t.product_name || '').toLowerCase().includes(q) ||
+            String(t.reason || '').toLowerCase().includes(q)
+        );
+    }, [transactions, search]);
+
+    const columns = useMemo(() => [
+        {
+            key: 'created_at',
+            label: 'Fecha (NI)',
+            render: (t) => <Tabular>{t.created_at ? new Date(t.created_at).toLocaleString('es-NI', { timeZone: 'America/Managua', hour12: true }) : '—'}</Tabular>
+        },
+        {
+            key: 'product_name',
+            label: 'Producto',
+            render: (t) => <strong style={{ color: '#f8fafc' }}>{t.product_name}</strong>
+        },
+        {
+            key: 'transaction_type',
+            label: 'Tipo',
+            render: (t) => (
+                <Badge $variant={t.transaction_type === 'IN' ? 'success' : t.transaction_type === 'OUT' ? 'danger' : 'primary'}>
+                    {t.transaction_type === 'IN' ? 'Entrada' : t.transaction_type === 'OUT' ? 'Salida' : 'Edición'}
+                </Badge>
+            )
+        },
+        {
+            key: 'quantity',
+            label: 'Cantidad',
+            align: 'right',
+            render: (t) => (
+                <Tabular style={{ fontWeight: 800, color: t.transaction_type === 'IN' ? '#34d399' : '#f87171' }}>
+                    {t.transaction_type === 'IN' ? '+' : '-'}{t.quantity}
+                </Tabular>
+            )
+        },
+        {
+            key: 'reason',
+            label: 'Razón / Detalle',
+            render: (t) => <span style={{ color: '#94a3b8' }}>{t.reason || '—'}</span>
         }
-    };
-
-    const formatDate = (dateString) => {
-        return new Date(dateString).toLocaleString('es-NI', { timeZone: 'America/Managua' });
-    };
+    ], []);
 
     return (
-        <div className="page-container">
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2rem', gap: '1rem' }}>
-                <Link to="/inventory" className="btn-primary" style={{
-                    textDecoration: 'none',
-                    background: 'white',
-                    color: 'var(--color-secondary-dark)',
-                    border: '1px solid #CBD5E1',
-                    display: 'flex', alignItems: 'center', gap: '0.5rem',
-                    padding: '0.5rem 1rem'
-                }}>
-                    <span>⬅️</span> Volver al Inventario
-                </Link>
-                <h2 style={{ fontFamily: 'var(--font-family-heading)', color: 'var(--color-secondary-dark)', margin: 0 }}>Historial de Movimientos</h2>
-            </div>
+        <div className="page-container" style={{ padding: 'clamp(0.75rem, 2.2vw, 2rem)', paddingBottom: '5.5rem', maxWidth: '1400px', margin: '0 auto' }}>
+            <Card style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <Button size="sm" variant="ghost" icon={<FaArrowLeft />} onClick={() => navigate('/inventory')}>Volver</Button>
+                    <h1 style={{ fontSize: 'clamp(1.25rem, 2.8vw, 1.75rem)', margin: 0, color: '#f8fafc', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <FaHistory color="#3b82f6" /> Historial de Inventario
+                    </h1>
+                </div>
+                <div style={{ position: 'relative', minWidth: '240px' }}>
+                    <FaSearch style={{ position: 'absolute', left: '0.9rem', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+                    <Input placeholder="Buscar producto o detalle..." value={search} onChange={e => setSearch(e.target.value)} style={{ paddingLeft: '2.5rem' }} />
+                </div>
+            </Card>
 
-            <div className="card" style={{ overflowX: 'auto', padding: 0, border: 'none' }}>
-                <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0' }}>
-                    <thead>
-                        <tr style={{ background: 'var(--color-background-subtle)' }}>
-                            <th style={{ padding: '1rem', textAlign: 'left', borderBottom: '1px solid #E2E8F0' }}>Fecha</th>
-                            <th style={{ padding: '1rem', textAlign: 'left', borderBottom: '1px solid #E2E8F0' }}>Producto</th>
-                            <th style={{ padding: '1rem', textAlign: 'left', borderBottom: '1px solid #E2E8F0' }}>Tipo</th>
-                            <th style={{ padding: '1rem', textAlign: 'left', borderBottom: '1px solid #E2E8F0' }}>Cantidad</th>
-                            <th style={{ padding: '1rem', textAlign: 'left', borderBottom: '1px solid #E2E8F0' }}>Razón/Detalle</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {loading ? (
-                            <tr><td colSpan="5" style={{ padding: '2rem', textAlign: 'center' }}>Cargando historial...</td></tr>
-                        ) : transactions.length === 0 ? (
-                            <tr><td colSpan="5" style={{ padding: '2rem', textAlign: 'center' }}>No hay movimientos registrados.</td></tr>
-                        ) : transactions.map((t, index) => (
-                            <tr key={t.id} style={{ backgroundColor: index % 2 === 0 ? 'white' : 'var(--color-background-surface)' }}>
-                                <td data-label="Fecha" style={{ padding: '1rem', borderBottom: '1px solid #F1F5F9', color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>
-                                    {formatDate(t.created_at)}
-                                </td>
-                                <td data-label="Producto" style={{ padding: '1rem', borderBottom: '1px solid #F1F5F9', fontWeight: 600 }}>{t.product_name}</td>
-                                <td data-label="Tipo" style={{ padding: '1rem', borderBottom: '1px solid #F1F5F9' }}>
-                                    <span style={{
-                                        padding: '4px 10px',
-                                        borderRadius: '20px',
-                                        fontSize: '0.8rem',
-                                        fontWeight: 700,
-                                        backgroundColor: t.transaction_type === 'IN' ? '#DCFCE7' : t.transaction_type === 'OUT' ? '#FEE2E2' : '#DBEAFE',
-                                        color: t.transaction_type === 'IN' ? '#166534' : t.transaction_type === 'OUT' ? '#991B1B' : '#1E40AF'
-                                    }}>
-                                        {t.transaction_type === 'IN' ? 'ENTRADA' : t.transaction_type === 'OUT' ? 'SALIDA' : 'EDICIÓN'}
-                                    </span>
-                                </td>
-                                <td data-label="Cantidad" style={{ padding: '1rem', borderBottom: '1px solid #F1F5F9', fontWeight: 700 }}>
-                                    {t.transaction_type === 'IN' ? '+' : '-'}{t.quantity}
-                                </td>
-                                <td data-label="Razón" style={{ padding: '1rem', borderBottom: '1px solid #F1F5F9', color: 'var(--color-text-muted)' }}>{t.reason}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+            {loading ? (
+                <SkeletonLoader variant="table" rows={6} />
+            ) : (
+                <ResponsiveTable
+                    columns={columns}
+                    data={filtered}
+                    keyExtractor={(t) => t.id}
+                    emptyTitle="No hay movimientos registrados."
+                />
+            )}
         </div>
     );
 };
 
 export default InventoryHistory;
-

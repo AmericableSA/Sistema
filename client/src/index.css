@@ -14,6 +14,20 @@
   --radius-xl: 24px;
   --font-family-tech: 'League Spartan', sans-serif;
   --sidebar-width: 260px;
+  --sidebar-collapsed-width: 76px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-sidebar.collapsed {
+  width: var(--sidebar-collapsed-width);
+}
+
+.app-main.sidebar-collapsed {
+  margin-left: var(--sidebar-collapsed-width);
+  width: calc(100% - var(--sidebar-collapsed-width));
 }
 
 * {

@@ -10,16 +10,20 @@ import {
     FaArrowUp, FaArrowDown, FaBuilding, FaMotorcycle, FaSyncAlt,
     FaSearch, FaFileExcel, FaCalendarDay, FaCalendarAlt, FaPrint,
     FaBan, FaCheckCircle, FaFileInvoiceDollar, FaUser, FaMoneyBillWave,
-    FaFilter, FaTimes, FaCoins, FaCreditCard, FaExchangeAlt
+    FaFilter, FaTimes, FaCoins, FaCreditCard, FaExchangeAlt, FaUniversity,
+    FaExclamationTriangle, FaEdit
 } from 'react-icons/fa';
 import styled, { keyframes } from 'styled-components';
 import eventBus from '../utils/eventBus';
+import { useToast } from './ui/ToastContext';
 
 const CashRegister = (props) => {
     const { hasRole, user } = useAuth();
+    const toast = useToast();
     const [session, setSession] = useState(null);
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
 
     // Open State
     const [amount, setAmount] = useState('');
@@ -32,10 +36,14 @@ const CashRegister = (props) => {
     const [movementType, setMovementType] = useState('IN');
     const [moveAmount, setMoveAmount] = useState('');
     const [moveDesc, setMoveDesc] = useState('');
+    const [moveCategory, setMoveCategory] = useState('Otros');
+    const [movePayMethod, setMovePayMethod] = useState('cash');
+    const [moveRef, setMoveRef] = useState('');
 
     const [closingData, setClosingData] = useState({ physical: '', diff: 0, system: 0 });
     const [closingNote, setClosingNote] = useState('');
     const [physicalInput, setPhysicalInput] = useState('');
+    const [otherMethodsInput, setOtherMethodsInput] = useState('');
 
     const [alertInfo, setAlertInfo] = useState({ show: false, title: '', message: '', type: 'info' });
 
@@ -234,22 +242,49 @@ const CashRegister = (props) => {
     };
 
     const handleOpen = async () => {
-        if (!amount) return setAlertInfo({ show: true, type: 'error', title: 'Error', message: 'Ingrese monto inicial' });
-        await fetch('/api/billing/open', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ start_amount: amount, exchange_rate: rate, current_user_id: user?.id, type: sessionType })
-        });
-        fetchStatus();
-        fetchHistory();
+        if (!amount) return toast.error('Ingrese monto inicial de caja.');
+        if (submitting) return;
+        setSubmitting(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch('/api/billing/open', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
+                body: JSON.stringify({ start_amount: amount, exchange_rate: rate, current_user_id: user?.id, type: sessionType })
+            });
+            if (res.ok) {
+                toast.success('Caja abierta correctamente.');
+                fetchStatus();
+                fetchHistory();
+            } else {
+                const err = await res.json().catch(() => ({}));
+                toast.error(err.msg || 'No se pudo abrir la caja.');
+            }
+        } catch {
+            toast.error('Error de conexión al abrir la caja.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const attemptClose = async (physicalAmount, note = null) => {
+        if (submitting) return;
+        setSubmitting(true);
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('/api/billing/close', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
                 body: JSON.stringify({
                     session_id: session.id,
                     end_amount_physical: physicalAmount,
+                    counted_other_methods: parseFloat(otherMethodsInput) || 0,
                     closing_note: note,
                     current_user_id: user?.id
                 })
@@ -266,28 +301,42 @@ const CashRegister = (props) => {
                 setShowClosePrompt(false);
                 setShowJustifyPrompt(false);
                 setPhysicalInput('');
+                setOtherMethodsInput('');
                 setClosingNote('');
-                setAlertInfo({ show: true, type: 'success', title: 'Caja Cerrada', message: 'Turno finalizado correctamente.' });
+                toast.success('Caja cerrada y turno finalizado correctamente.');
                 fetchStatus();
                 fetchHistory();
             } else {
-                setAlertInfo({ show: true, type: 'error', title: 'Error al Cerrar', message: data.msg || 'No se pudo cerrar la caja. Intente de nuevo.' });
+                toast.error(data.msg || 'No se pudo cerrar la caja. Intente de nuevo.');
             }
         } catch (e) {
             console.error('Close session network error:', e);
-            setAlertInfo({ show: true, type: 'error', title: 'Error de Conexión', message: 'No se pudo conectar con el servidor. Verifique su conexión.' });
+            toast.error('No se pudo conectar con el servidor.');
+        } finally {
+            setSubmitting(false);
         }
     };
 
     const handleMovement = async () => {
-        if (!moveAmount || !moveDesc) return alert('Datos incompletos');
+        if (!moveAmount || !moveDesc) return toast.warning('Complete el monto y la descripción del movimiento.');
+        if (submitting) return;
+        setSubmitting(true);
+        const activeType = props.viewMode === 'MOVEMENT_OUT' ? 'OUT' : (props.viewMode === 'MOVEMENT_IN' ? 'IN' : movementType);
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('/api/billing/movement', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
                 body: JSON.stringify({
-                    type: movementType,
+                    type: activeType,
                     amount: moveAmount,
                     description: moveDesc,
+                    category: moveCategory,
+                    payment_method: movePayMethod,
+                    reference: moveRef || null,
                     current_user_id: user?.id,
                     session_type: sessionType
                 })
@@ -297,38 +346,53 @@ const CashRegister = (props) => {
             if (res.ok) {
                 setMoveAmount('');
                 setMoveDesc('');
-                setAlertInfo({ show: true, type: 'success', title: 'Registrado', message: 'Movimiento guardado.' });
+                setMoveCategory('Otros');
+                setMovePayMethod('cash');
+                setMoveRef('');
+                toast.success('Movimiento registrado correctamente.');
+                fetchStats();
+                fetchHistory();
                 if (props.setViewMode) props.setViewMode('HISTORY');
-                fetchHistory(); // Refresh to show the new item
             } else {
-                setAlertInfo({ show: true, type: 'error', title: 'Error', message: data.msg || 'Error al guardar movimiento.' });
+                toast.error(data.msg || 'Error al guardar movimiento.');
             }
         } catch (e) {
             console.error(e);
-            setAlertInfo({ show: true, type: 'error', title: 'Error', message: 'Fallo de conexión al registrar movimiento.' });
+            toast.error('Fallo de conexión al registrar movimiento.');
+        } finally {
+            setSubmitting(false);
         }
     };
 
     const handleCancel = async (reason) => {
-        if (!reason) return alert('Debe indicar un motivo');
+        if (!reason) return toast.warning('Debe indicar un motivo de cancelación.');
+        if (submitting) return;
+        setSubmitting(true);
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch(`/api/billing/transaction/${cancelTxId}/cancel`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
                 body: JSON.stringify({ reason: reason, current_user_id: user?.id })
             });
             const data = await res.json();
             if (res.ok) {
-                setAlertInfo({ show: true, type: 'success', title: 'Cancelado', message: 'Transacción cancelada correctamente' });
+                toast.success('Transacción cancelada correctamente.');
                 setCancelTxId(null);
-                fetchHistory(); // Refresh list to show CANCELLED status
-                eventBus.dispatch('GLOBAL_REFRESH'); // Transmit to the rest of the application
+                fetchStats();
+                fetchHistory();
+                eventBus.dispatch('GLOBAL_REFRESH');
             } else {
-                setAlertInfo({ show: true, type: 'error', title: 'Error', message: data.msg });
+                toast.error(data.msg || 'No se pudo cancelar la transacción.');
             }
         } catch (e) {
             console.error(e);
-            setAlertInfo({ show: true, type: 'error', title: 'Error', message: 'Fallo de conexión' });
+            toast.error('Fallo de conexión al cancelar transacción.');
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -747,8 +811,8 @@ const CashRegister = (props) => {
                             {/* User Input Section */}
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                                 <div>
-                                    <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold', color: '#cbd5e1' }}>
-                                        💵 Efectivo Físico Contado (C$)
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.5rem', fontWeight: 'bold', color: '#cbd5e1' }}>
+                                        <FaMoneyBillWave color="#34d399" /> Efectivo Físico Contado (C$)
                                     </label>
                                     <input
                                         type="number"
@@ -766,6 +830,29 @@ const CashRegister = (props) => {
                                             height: '60px',
                                             borderRadius: '12px',
                                             background: 'rgba(52, 211, 153, 0.05)'
+                                        }}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.4rem', fontWeight: '600', color: '#94a3b8', fontSize: '0.85rem' }}>
+                                        <FaUniversity color="#60a5fa" /> Otros Métodos Verificados (Transferencia / Tarjeta - Opcional)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        className="input-dark"
+                                        value={otherMethodsInput}
+                                        onChange={e => setOtherMethodsInput(e.target.value)}
+                                        placeholder={`Esperado banco: C$ ${((parseFloat(stats.sales_card || 0) + parseFloat(stats.sales_transfer || 0))).toFixed(2)}`}
+                                        style={{
+                                            fontSize: '1.1rem',
+                                            fontWeight: '700',
+                                            textAlign: 'center',
+                                            color: '#60a5fa',
+                                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                                            height: '46px',
+                                            borderRadius: '10px',
+                                            background: 'rgba(59, 130, 246, 0.06)'
                                         }}
                                     />
                                 </div>
@@ -813,8 +900,8 @@ const CashRegister = (props) => {
                                 {/* Justification Text Area (shows up if difference exists) */}
                                 {physicalInput !== '' && Math.abs(parseFloat(physicalInput) - stats.cash_in_drawer) > 0.99 && (
                                     <div className="animate-slide-up">
-                                        <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold', color: '#fbbf24' }}>
-                                            📝 Nota de Justificación (Obligatoria)
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.5rem', fontWeight: 'bold', color: '#fbbf24' }}>
+                                            <FaEdit /> Nota de Justificación (Obligatoria)
                                         </label>
                                         <textarea
                                             className="input-dark"
@@ -852,6 +939,7 @@ const CashRegister = (props) => {
                                 <button
                                     onClick={() => attemptClose(parseFloat(physicalInput), closingNote)}
                                     disabled={
+                                        submitting ||
                                         physicalInput === '' || 
                                         isNaN(parseFloat(physicalInput)) || 
                                         (Math.abs(parseFloat(physicalInput) - stats.cash_in_drawer) > 0.99 && !closingNote.trim())
@@ -864,10 +952,10 @@ const CashRegister = (props) => {
                                         padding: '0.75rem 2rem',
                                         borderRadius: '10px',
                                         cursor: 'pointer',
-                                        opacity: (physicalInput === '' || isNaN(parseFloat(physicalInput)) || (Math.abs(parseFloat(physicalInput) - stats.cash_in_drawer) > 0.99 && !closingNote.trim())) ? 0.5 : 1
+                                        opacity: (submitting || physicalInput === '' || isNaN(parseFloat(physicalInput)) || (Math.abs(parseFloat(physicalInput) - stats.cash_in_drawer) > 0.99 && !closingNote.trim())) ? 0.5 : 1
                                     }}
                                 >
-                                    PROCESAR CIERRE DE CAJA
+                                    {submitting ? 'PROCESANDO...' : 'PROCESAR CIERRE DE CAJA'}
                                 </button>
                             </div>
                         </div>
@@ -950,8 +1038,8 @@ const CashRegister = (props) => {
                     <div className="animate-entry" style={{ marginTop: '1.5rem' }}>
                         <div className="glass-card" style={{ maxWidth: '600px', margin: '0 auto', background: 'rgba(30, 41, 59, 0.4)' }}>
                             <div className="flex-between" style={{ marginBottom: '1.5rem', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '1rem' }}>
-                                <h3 className="text-white" style={{ margin: 0 }}>
-                                    {props.viewMode === 'MOVEMENT_IN' ? '📥 Registrar Entrada' : '📤 Registrar Salida'}
+                                <h3 className="text-white" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    {props.viewMode === 'MOVEMENT_IN' ? <><FaArrowDown color="#34d399" /> Registrar Entrada</> : <><FaArrowUp color="#f87171" /> Registrar Salida</>}
                                 </h3>
                                 <button onClick={() => props.setViewMode('SEARCH')} className="btn-icon-close">×</button>
                             </div>
@@ -961,14 +1049,50 @@ const CashRegister = (props) => {
                                     <label className="text-muted" style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Monto (C$)</label>
                                     <input type="number" className="input-dark" autoFocus value={moveAmount} onChange={e => setMoveAmount(e.target.value)} style={{ fontSize: '1.5rem', fontWeight: 'bold' }} placeholder="0.00" />
                                 </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                    <div>
+                                        <label className="text-muted" style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.85rem' }}>Categoría</label>
+                                        <select className="input-dark" value={moveCategory} onChange={e => setMoveCategory(e.target.value)}>
+                                            {props.viewMode === 'MOVEMENT_IN' ? (
+                                                <>
+                                                    <option value="Otras Entradas">Otras Entradas</option>
+                                                    <option value="Depósito">Depósito / Fondo</option>
+                                                    <option value="Reembolso">Reembolso</option>
+                                                    <option value="Otros">Otros</option>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <option value="Viáticos">Viáticos</option>
+                                                    <option value="Servicios">Servicios (Agua/Luz/Internet)</option>
+                                                    <option value="Compras menores">Compras menores</option>
+                                                    <option value="Depósito">Depósito bancario</option>
+                                                    <option value="Combustible">Combustible / Transporte</option>
+                                                    <option value="Otros">Otros</option>
+                                                </>
+                                            )}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-muted" style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.85rem' }}>Método de Pago</label>
+                                        <select className="input-dark" value={movePayMethod} onChange={e => setMovePayMethod(e.target.value)}>
+                                            <option value="cash">Efectivo</option>
+                                            <option value="transfer">Transferencia</option>
+                                            <option value="card">Tarjeta</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="text-muted" style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.85rem' }}>Referencia / N° Comprobante (Opcional)</label>
+                                    <input type="text" className="input-dark" value={moveRef} onChange={e => setMoveRef(e.target.value)} placeholder="Ej: REC-0045, Transferencia #..." />
+                                </div>
                                 <div>
                                     <label className="text-muted" style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Descripción</label>
                                     <input type="text" className="input-dark" value={moveDesc} onChange={e => setMoveDesc(e.target.value)} placeholder="Razón del movimiento..." />
                                 </div>
                                 <div className="flex-between" style={{ marginTop: '1.5rem' }}>
                                     <button onClick={() => props.setViewMode('SEARCH')} className="btn-secondary">Cancelar</button>
-                                    <button onClick={handleMovement} className="btn-dark-glow" style={{ background: props.viewMode === 'MOVEMENT_IN' ? '#10b981' : '#ef4444' }}>
-                                        GUARDAR {props.viewMode === 'MOVEMENT_IN' ? 'ENTRADA' : 'SALIDA'}
+                                    <button onClick={handleMovement} disabled={submitting} className="btn-dark-glow" style={{ background: props.viewMode === 'MOVEMENT_IN' ? '#10b981' : '#ef4444', opacity: submitting ? 0.6 : 1 }}>
+                                        {submitting ? 'GUARDANDO...' : `GUARDAR ${props.viewMode === 'MOVEMENT_IN' ? 'ENTRADA' : 'SALIDA'}`}
                                     </button>
                                 </div>
                             </div>

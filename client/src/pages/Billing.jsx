@@ -1,52 +1,50 @@
 import React, { useState, useEffect } from 'react';
+import {
+    FaCog, FaSearch, FaMapMarkerAlt, FaCalendarAlt, FaCashRegister,
+    FaTools, FaChevronLeft, FaChevronRight, FaUsers
+} from 'react-icons/fa';
 // @ts-ignore
 import CashRegister from '../components/CashRegister';
 // @ts-ignore
 import BillingModal from '../components/BillingModal';
-// @ts-ignore
-import CustomAlert from '../components/CustomAlert';
 import ReceiptSettingsModal from '../components/ReceiptSettingsModal';
 import eventBus from '../utils/eventBus';
+import { Card, Button, Badge, Input, Modal, EmptyState, SkeletonLoader } from '../components/ui';
+import { useToast } from '../components/ui/ToastContext';
 
 const Billing = () => {
-    // Data State
+    const toast = useToast();
     const [clients, setClients] = useState([]);
     const [loading, setLoading] = useState(false);
 
-    // Filter State
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [letterFilter, setLetterFilter] = useState('');
 
-    // UI State
     const [selectedClient, setSelectedClient] = useState(null);
     const [showBilling, setShowBilling] = useState(false);
-    const [alert, setAlert] = useState({ show: false, title: '', message: '', type: 'info' });
     const [showTicketConfig, setShowTicketConfig] = useState(false);
 
-    // Refresh Logic
     const [refreshTrigger, setRefreshTrigger] = useState(0);
-
-    // Pagination
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
-    const limit = 12; // User requested 12
+    const limit = 12;
 
     const [isSessionOpen, setIsSessionOpen] = useState(false);
     const [activeSessionType, setActiveSessionType] = useState('OFICINA');
-    // View Mode: 'SEARCH' | 'HISTORY' | 'MOVEMENT_IN' | 'MOVEMENT_OUT'
     const [viewMode, setViewMode] = useState('SEARCH');
 
-    // Debounce Search
+    const [visitModal, setVisitModal] = useState({ show: false, client: null, reason: '' });
+    const [submittingVisit, setSubmittingVisit] = useState(false);
+
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedSearch(search);
-            setPage(1); // Reset to page 1 on search
-        }, 500);
+            setPage(1);
+        }, 400);
         return () => clearTimeout(timer);
     }, [search]);
 
-    // Global Event Source Config for Realtime Updating
     useEffect(() => {
         const unsubscribe = eventBus.subscribe('GLOBAL_REFRESH', () => {
             setRefreshTrigger(prev => prev + 1);
@@ -54,22 +52,25 @@ const Billing = () => {
         return () => unsubscribe();
     }, []);
 
-    // Fetch Clients (Backend Filtered) - Only if Session Open and Search Mode
     useEffect(() => {
         if (!isSessionOpen || viewMode !== 'SEARCH') return;
 
         const fetchClients = async () => {
             setLoading(true);
             try {
+                const token = localStorage.getItem('token');
                 const params = new URLSearchParams({
-                    page: page,
-                    limit: limit,
+                    page: String(page),
+                    limit: String(limit),
                     search: debouncedSearch,
                     start_letter: letterFilter,
                     status: 'all'
                 });
 
-                const res = await fetch(`/api/clients?${params.toString()}`, { cache: 'no-store' });
+                const res = await fetch(`/api/clients?${params.toString()}`, {
+                    cache: 'no-store',
+                    headers: token ? { Authorization: `Bearer ${token}` } : {}
+                });
                 const data = await res.json();
 
                 if (data.clients) {
@@ -80,6 +81,7 @@ const Billing = () => {
                 }
             } catch (err) {
                 console.error(err);
+                toast.error('No se pudieron cargar los clientes.');
                 setClients([]);
             } finally {
                 setLoading(false);
@@ -87,89 +89,68 @@ const Billing = () => {
         };
 
         fetchClients();
-    }, [debouncedSearch, letterFilter, isSessionOpen, viewMode, refreshTrigger]);
-
-    // State for Visit Modal
-    const [visitModal, setVisitModal] = useState({ show: false, client: null, reason: '' });
+    }, [debouncedSearch, letterFilter, page, isSessionOpen, viewMode, refreshTrigger]);
 
     const openVisitModal = (client) => {
         setVisitModal({ show: true, client, reason: '' });
     };
 
     const confirmVisit = async () => {
-        if (!visitModal.reason) return;
+        if (!visitModal.reason.trim() || submittingVisit) return;
         const client = visitModal.client;
+        setSubmittingVisit(true);
 
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch(`/api/clients/${client.id}/manual-order`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ type: 'REPAIR', description: visitModal.reason })
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
+                body: JSON.stringify({ type: 'REPAIR', description: visitModal.reason.trim() })
             });
             const data = await res.json();
             if (res.ok) {
-                setAlert({ show: true, type: 'success', title: 'Visita Solicitada', message: 'Orden de servicio creada exitosamente.' });
+                toast.success('Orden de servicio creada exitosamente.');
                 setVisitModal({ show: false, client: null, reason: '' });
             } else {
-                setAlert({ show: true, type: 'error', title: 'Error', message: data.msg || 'Error al crear orden.' });
+                toast.error(data.msg || 'Error al crear orden de servicio.');
             }
         } catch (err) {
             console.error(err);
-            setAlert({ show: true, type: 'error', title: 'Error', message: 'Fallo de conexión.' });
+            toast.error('Fallo de conexión al crear orden.');
+        } finally {
+            setSubmittingVisit(false);
         }
     };
 
     return (
-        <div className="page-container" style={{ padding: '2rem', maxWidth: '1400px', margin: '0 auto' }}>
-
-            <div className="animate-entry" style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between', 
-                alignItems: 'center', 
-                marginBottom: '3rem', 
-                background: 'linear-gradient(90deg, rgba(30, 41, 59, 0.4) 0%, transparent 100%)',
-                padding: '1.5rem 2rem',
-                borderRadius: '24px',
-                border: '1px solid rgba(255,255,255,0.05)',
-                backdropFilter: 'blur(10px)'
+        <div className="page-container" style={{ padding: 'clamp(0.75rem, 2.2vw, 2rem)', paddingBottom: '5.5rem', maxWidth: '1400px', margin: '0 auto' }}>
+            {/* Header */}
+            <Card style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '1rem',
+                marginBottom: '1.5rem'
             }}>
                 <div>
-                    <h1 style={{ 
-                        fontSize: '2.5rem', 
-                        color: 'white', 
-                        margin: 0, 
-                        fontWeight: '900',
-                        letterSpacing: '-1px',
-                        background: 'linear-gradient(135deg, #fff 0%, #94a3b8 100%)',
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent'
-                    }}>Facturación y Caja</h1>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.5rem' }}>
-                        <span style={{ color: '#3b82f6', fontWeight: '800' }}>●</span>
-                        <p style={{ color: '#94a3b8', margin: 0, fontSize: '1rem', fontWeight: '500' }}>Centro de Operaciones y Control de Turnos</p>
-                    </div>
+                    <h1 style={{ fontSize: 'clamp(1.4rem, 3vw, 2rem)', color: '#f8fafc', margin: 0, fontWeight: 800 }}>
+                        Facturación y Caja
+                    </h1>
+                    <p style={{ color: '#94a3b8', margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
+                        Centro de Operaciones y Control de Turnos
+                    </p>
                 </div>
-                <button
-                    onClick={() => setShowTicketConfig(true)}
-                    className="btn-secondary"
-                    style={{ 
-                        padding: '0.75rem 1.5rem', 
-                        borderRadius: '14px', 
-                        background: 'rgba(255,255,255,0.05)',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        fontWeight: '700',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem'
-                    }}
-                >
-                    <span style={{ fontSize: '1.2rem' }}>⚙️</span> 
-                    IMPRESORA
-                </button>
-            </div>
+                <Button variant="ghost" icon={<FaCog />} onClick={() => setShowTicketConfig(true)}>
+                    Impresora
+                </Button>
+            </Card>
 
-            {/* 1. THE CASH REGISTER DASHBOARD */}
-            <div style={{ marginBottom: '2rem' }}>
+            {/* 1. Cash Register Dashboard */}
+            <div style={{ marginBottom: '1.75rem' }}>
                 <CashRegister
                     onSessionChange={(isOpen) => setIsSessionOpen(isOpen)}
                     onTypeChange={(type) => setActiveSessionType(type)}
@@ -178,227 +159,193 @@ const Billing = () => {
                 />
             </div>
 
-            {/* 2. SEARCH CLIENT TO BILL */}
+            {/* 2. Search Client to Bill */}
             {isSessionOpen && viewMode === 'SEARCH' && (
-                <div className="animate-fade-in">
-                    <div style={{ 
-                        background: 'rgba(30, 41, 59, 0.6)', 
-                        padding: '2rem', 
-                        borderRadius: '28px', 
-                        border: '1px solid rgba(255,255,255,0.05)', 
-                        marginBottom: '2.5rem',
-                        backdropFilter: 'blur(20px)',
-                        boxShadow: '0 20px 40px rgba(0,0,0,0.2)'
-                    }}>
-                        <div style={{ position: 'relative', marginBottom: '2rem' }}>
-                            <input
+                <div>
+                    <Card style={{ marginBottom: '1.5rem' }}>
+                        <div style={{ position: 'relative', marginBottom: '1.15rem' }}>
+                            <FaSearch style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+                            <Input
                                 type="text"
                                 placeholder="Buscar por Nombre, Cédula o Contrato..."
-                                className="input-dark"
                                 value={search}
                                 onChange={e => setSearch(e.target.value)}
-                                style={{ 
-                                    width: '100%', 
-                                    fontSize: '1.25rem', 
-                                    padding: '1.25rem 1.5rem 1.25rem 3.5rem',
-                                    borderRadius: '18px',
-                                    background: 'rgba(15, 23, 42, 0.8)',
-                                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                                    boxShadow: '0 0 0 0 rgba(59, 130, 246, 0)'
-                                }}
+                                style={{ paddingLeft: '2.65rem', minHeight: '48px', fontSize: '0.98rem' }}
                             />
-                            <span style={{ position: 'absolute', left: '1.25rem', top: '50%', transform: 'translateY(-50%)', fontSize: '1.5rem', opacity: 0.5 }}>🔍</span>
                         </div>
 
-                        {/* Alphabet Filter Premium */}
-                        <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.8rem' }} className="scrollbar-hide">
-                            <button
-                                onClick={() => setLetterFilter('')}
-                                className={`btn-letter ${letterFilter === '' ? 'active' : ''}`}
-                                style={{
-                                    padding: '0.6rem 1.25rem',
-                                    borderRadius: '12px',
-                                    background: letterFilter === '' ? 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)' : 'rgba(255,255,255,0.03)',
-                                    color: letterFilter === '' ? 'white' : '#64748b',
-                                    border: letterFilter === '' ? 'none' : '1px solid rgba(255,255,255,0.05)',
-                                    cursor: 'pointer',
-                                    fontWeight: '900',
-                                    fontSize: '0.9rem',
-                                    whiteSpace: 'nowrap',
-                                    transition: 'all 0.3s ease',
-                                    boxShadow: letterFilter === '' ? '0 10px 20px rgba(59, 130, 246, 0.3)' : 'none'
-                                }}
+                        <div style={{ display: 'flex', gap: '0.45rem', overflowX: 'auto', paddingBottom: '0.35rem' }}>
+                            <Button
+                                size="sm"
+                                variant={letterFilter === '' ? 'primary' : 'ghost'}
+                                onClick={() => { setLetterFilter(''); setPage(1); }}
                             >
                                 TODOS
-                            </button>
+                            </Button>
                             {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(char => (
-                                <button
+                                <Button
                                     key={char}
-                                    onClick={() => setLetterFilter(char)}
-                                    className={`btn-letter ${letterFilter === char ? 'active' : ''}`}
-                                    style={{
-                                        minWidth: '42px',
-                                        height: '42px',
-                                        padding: '0',
-                                        borderRadius: '12px',
-                                        background: letterFilter === char ? 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)' : 'rgba(255,255,255,0.03)',
-                                        color: letterFilter === char ? 'white' : '#64748b',
-                                        border: letterFilter === char ? 'none' : '1px solid rgba(255,255,255,0.05)',
-                                        cursor: 'pointer',
-                                        fontWeight: '900',
-                                        fontSize: '0.9rem',
-                                        transition: 'all 0.2s ease',
-                                        boxShadow: letterFilter === char ? '0 10px 20px rgba(59, 130, 246, 0.3)' : 'none',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}
+                                    size="sm"
+                                    variant={letterFilter === char ? 'primary' : 'ghost'}
+                                    onClick={() => { setLetterFilter(char); setPage(1); }}
+                                    style={{ minWidth: '36px', padding: '0.35rem 0.5rem' }}
                                 >
                                     {char}
-                                </button>
+                                </Button>
                             ))}
                         </div>
-                    </div>
+                    </Card>
 
-                    {/* RESULTS GRID */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1.5rem' }}>
-                        {loading && <div style={{ color: 'white', gridColumn: '1/-1', textAlign: 'center', padding: '2rem' }}>Cargando clientes...</div>}
-
-                        {!loading && clients.length === 0 && (
-                            <div style={{ color: '#64748b', gridColumn: '1/-1', textAlign: 'center', padding: '3rem', border: '2px dashed #334155', borderRadius: '12px' }}>
-                                No se encontraron clientes con estos criterios.
-                            </div>
-                        )}
-
-                        {!loading && clients.map((c) => (
-                            <div key={c.id} className="client-billing-card" style={{
-                                background: 'rgba(30, 41, 59, 0.4)',
-                                border: '1px solid rgba(255,255,255,0.05)',
-                                borderRadius: '24px',
-                                padding: '2rem',
-                                transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                                position: 'relative',
-                                overflow: 'hidden'
-                            }}>
-                                {/* Estatus Decorativo */}
-                                <div style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    width: '6px',
-                                    height: '100%',
-                                    background: c.status === 'active' ? '#10b981' : '#ef4444'
-                                }}></div>
-
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '1.5rem' }}>
-                                    <div>
-                                        <h3 style={{ margin: 0, color: 'white', fontSize: '1.25rem', fontWeight: '800', letterSpacing: '-0.5px' }}>{c.full_name}</h3>
-                                        <div style={{ color: '#3b82f6', fontSize: '0.85rem', fontWeight: 'bold', marginTop: '0.2rem' }}>CONTRATO: {c.contract_number}</div>
-                                    </div>
-                                    <span style={{
-                                        fontSize: '0.7rem',
-                                        fontWeight: '900',
-                                        padding: '0.4rem 0.75rem',
-                                        borderRadius: '10px',
-                                        background: c.status === 'active' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                        color: c.status === 'active' ? '#10b981' : '#ef4444',
-                                        border: `1px solid ${c.status === 'active' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`
-                                    }}>
-                                        {c.status === 'active' ? 'AL DÍA' : 'MOROSO'}
-                                    </span>
-                                </div>
-
-                                <div style={{ fontSize: '0.95rem', color: '#94a3b8', marginBottom: '2rem', display: 'grid', gap: '0.75rem', background: 'rgba(0,0,0,0.2)', padding: '1rem', borderRadius: '16px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span style={{ color: '#64748b' }}>📍 Zona:</span> <span style={{ color: '#cbd5e1', fontWeight: 'bold' }}>{c.zone_name || 'Sin Zona'}</span>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span style={{ color: '#64748b' }}>📅 Último Pago:</span> <span style={{ color: '#cbd5e1', fontWeight: 'bold' }}>{c.last_paid_month ? new Date(c.last_paid_month).toLocaleDateString('es-NI', { timeZone: 'America/Managua' }) : 'NUNCA'}</span>
-                                    </div>
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                                    <button
-                                        onClick={() => { setSelectedClient(c); setShowBilling(true); }}
-                                        className="btn-primary-glow"
-                                        style={{ justifyContent: 'center', padding: '1rem', fontSize: '1rem', borderRadius: '14px', fontWeight: '800' }}
+                    {loading ? (
+                        <SkeletonLoader variant="table" rows={4} />
+                    ) : clients.length === 0 ? (
+                        <Card>
+                            <EmptyState
+                                icon={<FaUsers />}
+                                title="Sin clientes encontrados"
+                                description="Ajusta el nombre, contrato o filtro alfabético para localizar al cliente."
+                            />
+                        </Card>
+                    ) : (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '1rem' }}>
+                            {clients.map(c => {
+                                const isActive = c.status === 'active';
+                                return (
+                                    <Card
+                                        key={c.id}
+                                        $border={isActive ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)'}
+                                        style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '1rem' }}
                                     >
-                                        COBRAR
-                                    </button>
-                                    <button
-                                        onClick={() => openVisitModal(c)}
-                                        className="btn-secondary"
-                                        style={{ 
-                                            justifyContent: 'center', 
-                                            padding: '1rem', 
-                                            fontSize: '1rem', 
-                                            borderRadius: '14px', 
-                                            fontWeight: '800',
-                                            background: 'rgba(255,255,255,0.03)',
-                                            border: '1px solid rgba(255,255,255,0.1)'
-                                        }}
-                                    >
-                                        TRAMITE
-                                    </button>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
+                                            <div style={{ minWidth: 0 }}>
+                                                <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '1.05rem', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                    {c.full_name}
+                                                </h3>
+                                                <div className="tabular-nums" style={{ color: '#60a5fa', fontSize: '0.8rem', fontWeight: 700, marginTop: '0.2rem' }}>
+                                                    Contrato: {c.contract_number}
+                                                </div>
+                                            </div>
+                                            <Badge $variant={isActive ? 'success' : 'danger'}>
+                                                {isActive ? 'Al Día' : 'Moroso'}
+                                            </Badge>
+                                        </div>
 
-                    {/* PAGINATION */}
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', background: 'rgba(15, 23, 42, 0.55)', padding: '0.75rem', borderRadius: '12px', fontSize: '0.84rem' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                                <span style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                                    <FaMapMarkerAlt color="#60a5fa" /> Zona
+                                                </span>
+                                                <strong style={{ color: '#e2e8f0' }}>{c.zone_name || 'Sin Zona'}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                                                <span style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                                    <FaCalendarAlt color="#34d399" /> Último Pago
+                                                </span>
+                                                <strong className="tabular-nums" style={{ color: '#e2e8f0' }}>
+                                                    {c.last_paid_month ? new Date(c.last_paid_month).toLocaleDateString('es-NI', { timeZone: 'America/Managua' }) : 'Nunca'}
+                                                </strong>
+                                            </div>
+                                        </div>
+
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                                            <Button
+                                                variant="primary"
+                                                icon={<FaCashRegister />}
+                                                onClick={() => { setSelectedClient(c); setShowBilling(true); }}
+                                            >
+                                                Cobrar
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                icon={<FaTools />}
+                                                onClick={() => openVisitModal(c)}
+                                            >
+                                                Trámite
+                                            </Button>
+                                        </div>
+                                    </Card>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    {/* Pagination */}
                     {!loading && totalPages > 1 && (
-                        <div style={{ display: 'flex', justifyContent: 'center', gap: '1rem', marginTop: '3rem' }}>
-                            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="btn-secondary">⬅ Anterior</button>
-                            <span style={{ color: '#94a3b8', alignSelf: 'center' }}>Página <strong style={{ color: 'white' }}>{page}</strong> de {totalPages}</span>
-                            <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages} className="btn-secondary">Siguiente ➡</button>
+                        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', marginTop: '1.75rem' }}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<FaChevronLeft />}
+                                disabled={page <= 1}
+                                onClick={() => setPage(p => Math.max(1, p - 1))}
+                            >
+                                Anterior
+                            </Button>
+                            <span className="tabular-nums" style={{ fontSize: '0.86rem', color: '#94a3b8', fontWeight: 700 }}>
+                                Página {page} de {totalPages}
+                            </span>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={page >= totalPages}
+                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                            >
+                                Siguiente <FaChevronRight />
+                            </Button>
                         </div>
                     )}
                 </div>
             )}
 
-            {/* MODALS */}
-            {showBilling && (
+            {/* Billing Modal */}
+            {showBilling && selectedClient && (
                 <BillingModal
                     client={selectedClient}
-                    defaultTargetBox={activeSessionType}
-                    onClose={() => setShowBilling(false)}
-                    onPaymentSuccess={() => {
+                    sessionType={activeSessionType}
+                    onClose={() => { setShowBilling(false); setSelectedClient(null); }}
+                    onSuccess={() => {
                         setShowBilling(false);
-                        setRefreshTrigger(p => p + 1);
-                        setAlert({ show: true, type: 'success', title: 'Pago Exitoso', message: 'Cobro registrado.' });
+                        setSelectedClient(null);
+                        toast.success('Cobro registrado correctamente.');
+                        setRefreshTrigger(r => r + 1);
+                        eventBus.dispatch('GLOBAL_REFRESH');
                     }}
                 />
             )}
 
-            {/* Custom Visit Modal */}
-            {visitModal.show && (
-                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-                    <div className="glass-card" style={{ width: '400px', padding: '2rem', background: '#1e293b' }}>
-                        <h3 style={{ color: 'white', marginTop: 0 }}>Solicitar Visita Técnica</h3>
-                        <p style={{ color: '#94a3b8' }}>Cliente: {visitModal.client?.full_name}</p>
-                        <textarea
-                            className="input-dark"
-                            rows="4"
-                            placeholder="Describa el motivo (Ej: Sin señal, Cable dañado...)"
-                            value={visitModal.reason}
-                            onChange={e => setVisitModal(prev => ({ ...prev, reason: e.target.value }))}
-                            autoFocus
-                        />
-                        <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem', justifyContent: 'flex-end' }}>
-                            <button onClick={() => setVisitModal({ show: false, client: null, reason: '' })} className="btn-secondary">Cancelar</button>
-                            <button onClick={confirmVisit} className="btn-primary-glow">Confirmar</button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            <CustomAlert
-                isOpen={alert.show}
-                title={alert.title}
-                message={alert.message}
-                type={alert.type}
-                onClose={() => setAlert({ ...alert, show: false })}
-            />
+            {/* Visit / Service Order Modal */}
+            <Modal
+                isOpen={visitModal.show}
+                onClose={() => setVisitModal({ show: false, client: null, reason: '' })}
+                title={`Solicitar Trámite / Visita — ${visitModal.client?.full_name || ''}`}
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setVisitModal({ show: false, client: null, reason: '' })}>
+                            Cancelar
+                        </Button>
+                        <Button
+                            variant="primary"
+                            loading={submittingVisit}
+                            disabled={!visitModal.reason.trim()}
+                            onClick={confirmVisit}
+                        >
+                            Crear Orden
+                        </Button>
+                    </>
+                }
+            >
+                <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.85rem', color: '#94a3b8', fontWeight: 600 }}>
+                    Motivo de la visita o trámite
+                </label>
+                <Input
+                    as="textarea"
+                    rows={3}
+                    value={visitModal.reason}
+                    onChange={e => setVisitModal(prev => ({ ...prev, reason: e.target.value }))}
+                    placeholder="Describa el motivo técnico o solicitud del cliente..."
+                    style={{ minHeight: '90px', resize: 'vertical' }}
+                />
+            </Modal>
 
             {showTicketConfig && <ReceiptSettingsModal onClose={() => setShowTicketConfig(false)} />}
         </div>
@@ -406,4 +353,3 @@ const Billing = () => {
 };
 
 export default Billing;
-

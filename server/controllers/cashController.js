@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { logAudit } = require('../utils/auditLogger');
 
 // Helper to get a valid user ID (fallback to first user if no auth)
 async function getValidUser(reqUserId) {
@@ -29,13 +30,20 @@ exports.getSessionStats = async (req, res) => {
         const sessionId = sessions[0].id;
         const startAmount = parseFloat(sessions[0].start_amount);
 
-        // 1. Sales Breakdown (linked to THIS session)
+        // 1. Sales Breakdown (linked to THIS session) - Exclude 'void' and 'OUT' (provider payments)
         const [payments] = await db.query(`
             SELECT payment_method, SUM(amount) as total, COUNT(*) as count 
             FROM transactions 
-            WHERE session_id = ? AND (status = 'SUCCESS' OR status = 'COMPLETED') AND type != 'void'
+            WHERE session_id = ? AND (status = 'SUCCESS' OR status = 'COMPLETED') AND type NOT IN ('void', 'OUT')
             GROUP BY payment_method
         `, [sessionId]);
+
+        const [txExpenses] = await db.query(`
+            SELECT COALESCE(SUM(amount), 0) as total
+            FROM transactions
+            WHERE session_id = ? AND (status = 'SUCCESS' OR status = 'COMPLETED') AND type = 'OUT'
+        `, [sessionId]);
+        const providerExpenses = parseFloat(txExpenses[0]?.total || 0);
 
         const stats = { sales_cash: 0, sales_card: 0, sales_transfer: 0, sales_dollars: 0, tx_count: 0 };
 
@@ -67,15 +75,16 @@ exports.getSessionStats = async (req, res) => {
             }
         });
 
+        const totalExpenses = manualOut + providerExpenses;
         const currentRate = parseFloat(sessions[0].exchange_rate || 37);
         const dollarsInCordobas = stats.sales_dollars * currentRate;
         // Refunds are a reversal of income, so they subtract from the expected cash
-        const cashInDrawer = startAmount + stats.sales_cash + dollarsInCordobas + manualIn - manualOut - refunds;
+        const cashInDrawer = startAmount + stats.sales_cash + dollarsInCordobas + manualIn - totalExpenses - refunds;
 
         res.json({
             ...stats,
             manual_in: manualIn,
-            manual_out: manualOut,
+            manual_out: totalExpenses,
             refunds: refunds,
             start_amount: startAmount,
             cash_in_drawer: cashInDrawer,
@@ -96,10 +105,18 @@ exports.openSession = async (req, res) => {
         const [existing] = await db.query('SELECT * FROM cash_sessions WHERE status = ?', ['open']);
         if (existing.length > 0) return res.status(400).json({ msg: 'Ya existe una sesión de caja abierta.' });
 
-        await db.query(
+        const [openRes] = await db.query(
             'INSERT INTO cash_sessions (user_id, start_amount, exchange_rate, start_time, session_type, status) VALUES (?, ?, ?, NOW(), "GLOBAL", "open")',
             [userId, start_amount, exchange_rate || 37.00]
         );
+        await logAudit(db, req, {
+            action: 'ABRIR_CAJA',
+            entityType: 'cash_session',
+            entityId: openRes.insertId,
+            newValues: { start_amount: parseFloat(start_amount), exchange_rate: parseFloat(exchange_rate || 37.00) },
+            description: `Apertura de Caja Global con fondo inicial C$ ${parseFloat(start_amount || 0).toFixed(2)}`,
+            userIdOverride: userId
+        });
         res.json({ msg: 'Caja abierta correctamente' });
     } catch (err) {
         console.error("Open Session Error:", err);
@@ -109,8 +126,11 @@ exports.openSession = async (req, res) => {
 
 // Add Manual Movement
 exports.addMovement = async (req, res) => {
-    const { type, amount, description, current_user_id } = req.body;
-    const userId = await getValidUser(current_user_id || req.user?.id);
+    const { type, amount, description, payment_method, category, reference, current_user_id } = req.body;
+    const userId = await getValidUser(req.user?.id || current_user_id);
+    const payMethod = payment_method || 'cash';
+    const moveCategory = (category || 'Otros').trim().slice(0, 60);
+    const moveRef = reference ? String(reference).trim().slice(0, 100) : null;
 
     try {
         // Find global session
@@ -121,20 +141,32 @@ exports.addMovement = async (req, res) => {
         const actorName = actors[0]?.username || 'Usuario';
         const finalDesc = `${description} (Por: ${actorName})`;
 
-        await db.query(
-            'INSERT INTO cash_movements (session_id, type, amount, description) VALUES (?, ?, ?, ?)',
-            [sessions[0].id, type, amount, finalDesc]
+        const [moveRes] = await db.query(
+            'INSERT INTO cash_movements (session_id, user_id, type, amount, payment_method, category, reference, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [sessions[0].id, userId, type, amount, payMethod, moveCategory, moveRef, finalDesc]
         );
-        res.json({ msg: 'Movimiento registrado' });
+
+        await logAudit(db, req, {
+            action: 'CREAR_MOVIMIENTO',
+            entityType: 'cash_movement',
+            entityId: moveRes.insertId,
+            newValues: { session_id: sessions[0].id, user_id: userId, type, amount: parseFloat(amount), payment_method: payMethod, category: moveCategory, reference: moveRef, description },
+            description: `Movimiento manual (${type === 'IN' ? 'Otra Entrada' : 'Gasto/Salida'} - ${moveCategory}) por C$ ${parseFloat(amount || 0).toFixed(2)}: ${description}`,
+            userIdOverride: userId,
+            usernameOverride: actorName
+        });
+
+        res.json({ msg: 'Movimiento registrado', id: moveRes.insertId });
     } catch (err) { res.status(500).send(err); }
 };
 
 // Close Session (Global)
 exports.closeSession = async (req, res) => {
-    const { session_id, end_amount_physical, closing_note, current_user_id } = req.body;
+    const { session_id, end_amount_physical, counted_other_methods, closing_note, current_user_id } = req.body;
     const closerId = await getValidUser(current_user_id || req.user?.id);
 
     const physicalAmount = parseFloat(end_amount_physical);
+    const otherMethodsAmount = parseFloat(counted_other_methods) || 0;
     if (end_amount_physical === undefined || end_amount_physical === '' || isNaN(physicalAmount)) {
         return res.status(400).json({ msg: 'El monto físico final es requerido y debe ser un número.' });
     }
@@ -157,11 +189,17 @@ exports.closeSession = async (req, res) => {
             return res.status(400).json({ msg: 'Esta sesión ya ha sido cerrada previamente.' });
         }
 
-        // 2. Calculate Sales Income (Cash and Dollars) - Only SUCCESSFUL
+        // 2. Calculate Sales Income (Cash and Dollars) - Only SUCCESSFUL and excluding 'OUT'
         const [income] = await connection.query(
-            'SELECT payment_method, SUM(amount) as total FROM transactions WHERE session_id = ? AND (status = "SUCCESS" OR status = "COMPLETED") AND type != "void" GROUP BY payment_method',
+            'SELECT payment_method, SUM(amount) as total FROM transactions WHERE session_id = ? AND (status = "SUCCESS" OR status = "COMPLETED") AND type NOT IN ("void", "OUT") GROUP BY payment_method',
             [session_id]
         );
+
+        const [txOutRows] = await connection.query(
+            'SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE session_id = ? AND (status = "SUCCESS" OR status = "COMPLETED") AND type = "OUT"',
+            [session_id]
+        );
+        const txProviderOut = Number(txOutRows[0]?.total || 0);
 
         let cashSales = 0, dollarSales = 0;
         income.forEach(i => {
@@ -195,8 +233,8 @@ exports.closeSession = async (req, res) => {
         const dollarValueInCordobas = dollarSales * sessionRate;
 
         // 4. Final Totals
-        // Balance = Start + Sales + Manual In - Manual Out - Refunds
-        const systemTotal = startAmount + cashSales + dollarValueInCordobas + manualIn - manualOut - refunds;
+        // Balance = Start + Sales + Manual In - Manual Out - Provider Out - Refunds
+        const systemTotal = startAmount + cashSales + dollarValueInCordobas + manualIn - manualOut - txProviderOut - refunds;
         const difference = physicalAmount - systemTotal;
 
         // 5. Justification check — allow negative values but require a note if there's a discrepancy
@@ -217,14 +255,25 @@ exports.closeSession = async (req, res) => {
              status = "closed", 
              end_amount_system = ?, 
              end_amount_physical = ?, 
+             counted_other_methods = ?,
              difference = ?,
              closing_note = ?,
              closed_by_user_id = ?
              WHERE id = ?`,
-            [systemTotal, physicalAmount, difference, closing_note || null, closerId, session_id]
+            [systemTotal, physicalAmount, otherMethodsAmount, difference, closing_note || null, closerId, session_id]
         );
 
         await connection.commit();
+        const arqueoEstado = Math.abs(difference) < 0.01 ? 'CUADRE_EXACTO' : (difference > 0 ? 'SOBRANTE' : 'FALTANTE');
+        await logAudit(db, req, {
+            action: Math.abs(difference) >= 0.01 ? 'ARQUEO_CON_DIFERENCIA' : 'CERRAR_CAJA',
+            entityType: 'cash_session',
+            entityId: session_id,
+            oldValues: { status: 'open', start_amount: startAmount },
+            newValues: { status: 'closed', end_amount_system: systemTotal, end_amount_physical: physicalAmount, counted_other_methods: otherMethodsAmount, difference, arqueo_estado: arqueoEstado, closing_note: closing_note || null },
+            description: `Cierre de turno #${session_id} (${arqueoEstado}). Sistema: C$ ${systemTotal.toFixed(2)}, Físico: C$ ${physicalAmount.toFixed(2)}, Otros: C$ ${otherMethodsAmount.toFixed(2)}, Diferencia: C$ ${difference.toFixed(2)}`,
+            userIdOverride: closerId
+        });
         res.json({
             msg: 'Caja Cerrada Correctamente',
             stats: { systemTotal, end_amount_physical: physicalAmount, difference }

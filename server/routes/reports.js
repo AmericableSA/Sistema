@@ -18,6 +18,10 @@ router.get('/dashboard', reportController.getDashboardStats);
 // Cable TV Specific Reports
 router.get('/cable-stats', reportController.getCableStats);
 router.get('/daily-closing', reportController.getDailyClosing);
+router.post('/daily-closings', reportController.saveDailyClosing);
+router.get('/daily-closings', reportController.getSavedDailyClosings);
+router.get('/daily-closings/:id', reportController.getSavedDailyClosingById);
+router.get('/audit-logs', reportController.getAuditLogs);
 router.get('/daily-details', reportController.getDailyDetails);
 router.get('/daily-details/export', reportController.exportDailyDetailsXLS);
 

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { logAudit } = require('../utils/auditLogger');
 
 // Helper to get a valid user ID (fallback to first user if no auth)
 async function getValidUser(reqUserId, reqUser) {
@@ -248,6 +249,14 @@ exports.createTransaction = async (req, res) => {
         );
 
         await conn.commit();
+        await logAudit(db, req, {
+            action: 'CREAR_PAGO',
+            entityType: 'transaction',
+            entityId: transactionId,
+            newValues: { client_id: client_id || null, type, amount: parseFloat(amount), payment_method, reference_id: reference_id || null, collector_id: collector_id || reqUserId },
+            description: `Cobro registrado (${type}) por C$ ${parseFloat(amount || 0).toFixed(2)}. Ref: ${reference_id || 'S/N'}`,
+            userIdOverride: reqUserId
+        });
         res.json({ msg: 'Cobro registrado exitosamente', transactionId });
 
     } catch (err) {
@@ -608,6 +617,15 @@ exports.cancelTransaction = async (req, res) => {
         }
 
         await conn.commit();
+        await logAudit(db, req, {
+            action: 'ANULAR_FACTURA',
+            entityType: 'transaction',
+            entityId: id,
+            oldValues: { status: tx.status, amount: parseFloat(tx.amount), reference_id: tx.reference_id },
+            newValues: { status: 'CANCELLED', cancellation_reason: reason },
+            description: `Factura #${tx.reference_id || id} anulada por C$ ${parseFloat(tx.amount || 0).toFixed(2)}. Motivo: ${reason}`,
+            userIdOverride: validUserId
+        });
         res.json({ msg: 'Factura cancelada y reembolso registrado correctamente.' });
 
     } catch (err) {

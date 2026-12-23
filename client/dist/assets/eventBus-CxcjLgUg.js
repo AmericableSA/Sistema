@@ -1,0 +1,1 @@
+const i={events:{},dispatch(s,t){this.events[s]&&this.events[s].forEach(e=>e(t))},subscribe(s,t){return this.events[s]||(this.events[s]=[]),this.events[s].push(t),()=>{this.events[s]=this.events[s].filter(e=>e!==t)}}};export{i as e};

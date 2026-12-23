@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { logAudit } = require('../utils/auditLogger');
 
 // Helper timezone-safe para obtener la fecha de hoy en Nicaragua (formato YYYY-MM-DD)
 const getTodayManagua = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Managua' });
@@ -256,6 +257,318 @@ exports.getCableStats = async (req, res) => {
     }
 };
 
+// Helper contable: redondeo seguro a 2 decimales
+const round2 = (n) => Math.round((parseFloat(n) || 0) * 100) / 100;
+
+// Normaliza método de pago para desglose uniforme
+const normalizePayMethod = (raw) => {
+    const m = String(raw || 'cash').toLowerCase().trim();
+    if (m === 'cash' || m === 'efectivo') return 'efectivo';
+    if (m === 'transfer' || m === 'transferencia' || m === 'bank') return 'transferencia';
+    if (m === 'card' || m === 'tarjeta') return 'tarjeta';
+    if (m === 'dollars' || m === 'dolares' || m === 'usd') return 'dolares';
+    return 'otros';
+};
+
+/**
+ * Motor Contable Único para Cierre Diario.
+ * Regla de oro: Resumen General, Desglose por Cajero y Métodos de Pago
+ * se calculan en un único recorrido sobre los mismos movimientos normalizados.
+ */
+async function buildDailyClosingReport(pool, sDate, eDate) {
+    // 1. Sesiones de caja en el rango
+    const [sessionRows] = await pool.query(`
+        SELECT s.id, s.session_type, s.start_time, s.end_time, s.status,
+               s.start_amount, s.end_amount_system, s.end_amount_physical,
+               s.difference, s.closing_note, COALESCE(u.username, 'Sistema') as username
+        FROM cash_sessions s
+        LEFT JOIN users u ON s.user_id = u.id
+        WHERE DATE(CONVERT_TZ(s.start_time, '+00:00', '-06:00')) BETWEEN ? AND ?
+        ORDER BY s.start_time DESC
+    `, [sDate, eDate]);
+
+    const saldoInicial = round2(sessionRows.reduce((acc, s) => acc + (parseFloat(s.start_amount) || 0), 0));
+
+    // 2. Transacciones (Facturación, Abonos, Cancelaciones, Pagos a Proveedor OUT)
+    const [txRows] = await pool.query(`
+        SELECT
+            t.id, t.created_at, t.amount, t.type, t.payment_method,
+            t.description, t.reference_id, t.status, t.cancellation_reason,
+            t.collector_id as user_id,
+            COALESCE(u.username, 'Sin Asignar') as username,
+            COALESCE(u.full_name, u.username, 'Sin Asignar') as full_name,
+            c.full_name as client_name, c.contract_number
+        FROM transactions t
+        LEFT JOIN users u ON t.collector_id = u.id
+        LEFT JOIN clients c ON t.client_id = c.id
+        WHERE t.type != 'void'
+        AND DATE(CONVERT_TZ(t.created_at, '+00:00', '-06:00')) BETWEEN ? AND ?
+        ORDER BY t.created_at DESC
+    `, [sDate, eDate]);
+
+    // 3. Movimientos Manuales de Caja (Otras Entradas IN, Gastos OUT, Devoluciones REFUND)
+    // Usa m.user_id si existe, fallback al usuario de la sesión s.user_id
+    const [moveRows] = await pool.query(`
+        SELECT
+            m.id, m.created_at, m.amount, m.type,
+            COALESCE(m.payment_method, 'cash') as payment_method,
+            COALESCE(m.category, 'Otros') as category,
+            m.reference,
+            m.description,
+            COALESCE(m.user_id, s.user_id) as user_id,
+            COALESCE(u.username, 'Sin Asignar') as username,
+            COALESCE(u.full_name, u.username, 'Sin Asignar') as full_name
+        FROM cash_movements m
+        LEFT JOIN cash_sessions s ON m.session_id = s.id
+        LEFT JOIN users u ON COALESCE(m.user_id, s.user_id) = u.id
+        WHERE DATE(CONVERT_TZ(m.created_at, '+00:00', '-06:00')) BETWEEN ? AND ?
+        ORDER BY m.created_at DESC
+    `, [sDate, eDate]);
+
+    // 4. Normalización unificada de todos los movimientos
+    const movimientos = [];
+
+    for (const t of txRows) {
+        const amt = round2(t.amount);
+        const isCancelled = t.status === 'CANCELLED';
+        const isValid = (t.status === 'SUCCESS' || t.status === 'COMPLETED' || !t.status);
+        const rawType = String(t.type || '').toLowerCase();
+        const descLower = String(t.description || '').toLowerCase();
+
+        let movementType = 'FACTURACION';
+        if (isCancelled) {
+            movementType = 'CANCELACION';
+        } else if (!isValid) {
+            continue;
+        } else if (rawType === 'out') {
+            movementType = 'GASTO';
+        } else if (rawType.includes('abono') || descLower.includes('abono')) {
+            movementType = 'ABONO';
+        }
+
+        movimientos.push({
+            id: `TX-${t.id}`,
+            raw_id: t.id,
+            source: 'TRANSACTION',
+            created_at: t.created_at,
+            movement_type: movementType,
+            raw_type: t.type,
+            user_id: t.user_id || 0,
+            username: t.username || 'Sin Asignar',
+            full_name: t.full_name || t.username || 'Sin Asignar',
+            payment_method: normalizePayMethod(t.payment_method),
+            raw_payment_method: t.payment_method || 'cash',
+            category: rawType === 'out' ? 'Pago Proveedor' : (movementType === 'ABONO' ? 'Abono' : 'Facturación'),
+            amount: amt,
+            description: t.description || 'Cobro de servicio',
+            client_name: t.client_name || 'N/A',
+            contract_number: t.contract_number || '',
+            reference_id: t.reference_id || `#${t.id}`,
+            status: t.status || 'SUCCESS',
+            cancellation_reason: t.cancellation_reason || null
+        });
+    }
+
+    for (const m of moveRows) {
+        const amt = round2(m.amount);
+        const rawType = String(m.type || '').toUpperCase();
+        const desc = String(m.description || '');
+
+        let movementType = 'OTRA_ENTRADA';
+        if (rawType === 'IN') {
+            movementType = 'OTRA_ENTRADA';
+        } else if (rawType === 'REFUND' || (rawType === 'OUT' && desc.includes('[REEMB]'))) {
+            movementType = 'DEVOLUCION';
+        } else if (rawType === 'OUT') {
+            movementType = 'GASTO';
+        }
+
+        movimientos.push({
+            id: `MOV-${m.id}`,
+            raw_id: m.id,
+            source: 'MOVEMENT',
+            created_at: m.created_at,
+            movement_type: movementType,
+            raw_type: m.type,
+            user_id: m.user_id || 0,
+            username: m.username || 'Sin Asignar',
+            full_name: m.full_name || m.username || 'Sin Asignar',
+            payment_method: normalizePayMethod(m.payment_method),
+            raw_payment_method: m.payment_method || 'cash',
+            category: m.category || 'Otros',
+            amount: amt,
+            description: desc || (movementType === 'OTRA_ENTRADA' ? 'Otra entrada de caja' : 'Gasto / salida de caja'),
+            client_name: 'Movimiento de Caja',
+            contract_number: '',
+            reference_id: m.reference || `MOV-${m.id}`,
+            status: 'COMPLETED',
+            cancellation_reason: null
+        });
+    }
+
+    movimientos.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    // 5. Recorrido único contable: Resumen General + Por Cajero + Por Método de Pago
+    let totalFacturacion = 0;
+    let totalAbonos = 0;
+    let totalOtrasEntradas = 0;
+    let totalGastos = 0;
+    let totalDevoluciones = 0;
+    let totalCancelaciones = 0;
+
+    const cashierMap = new Map();
+    const methodMap = {
+        efectivo: { metodo: 'efectivo', label: 'Efectivo', ingresos: 0, gastos: 0, neto: 0 },
+        transferencia: { metodo: 'transferencia', label: 'Transferencia', ingresos: 0, gastos: 0, neto: 0 },
+        tarjeta: { metodo: 'tarjeta', label: 'Tarjeta', ingresos: 0, gastos: 0, neto: 0 },
+        dolares: { metodo: 'dolares', label: 'Dólares', ingresos: 0, gastos: 0, neto: 0 },
+        otros: { metodo: 'otros', label: 'Otros', ingresos: 0, gastos: 0, neto: 0 }
+    };
+
+    const getCashier = (mv) => {
+        const key = `${mv.user_id}:${mv.username}`;
+        if (!cashierMap.has(key)) {
+            cashierMap.set(key, {
+                user_id: mv.user_id || null,
+                username: mv.username,
+                full_name: mv.full_name,
+                facturacion: 0,
+                abonos: 0,
+                otras_entradas: 0,
+                total_ingresos: 0,
+                gastos: 0,
+                devoluciones: 0,
+                cancelaciones: 0,
+                subtotal_neto: 0,
+                cantidad_movimientos: 0,
+                total: 0 // alias retrocompatible = total_ingresos
+            });
+        }
+        return cashierMap.get(key);
+    };
+
+    for (const mv of movimientos) {
+        const c = getCashier(mv);
+        const pm = methodMap[mv.payment_method] || methodMap.otros;
+        c.cantidad_movimientos += 1;
+
+        switch (mv.movement_type) {
+            case 'FACTURACION':
+                totalFacturacion = round2(totalFacturacion + mv.amount);
+                c.facturacion = round2(c.facturacion + mv.amount);
+                c.total_ingresos = round2(c.total_ingresos + mv.amount);
+                c.subtotal_neto = round2(c.subtotal_neto + mv.amount);
+                pm.ingresos = round2(pm.ingresos + mv.amount);
+                pm.neto = round2(pm.neto + mv.amount);
+                break;
+            case 'ABONO':
+                totalAbonos = round2(totalAbonos + mv.amount);
+                c.abonos = round2(c.abonos + mv.amount);
+                c.total_ingresos = round2(c.total_ingresos + mv.amount);
+                c.subtotal_neto = round2(c.subtotal_neto + mv.amount);
+                pm.ingresos = round2(pm.ingresos + mv.amount);
+                pm.neto = round2(pm.neto + mv.amount);
+                break;
+            case 'OTRA_ENTRADA':
+                totalOtrasEntradas = round2(totalOtrasEntradas + mv.amount);
+                c.otras_entradas = round2(c.otras_entradas + mv.amount);
+                c.total_ingresos = round2(c.total_ingresos + mv.amount);
+                c.subtotal_neto = round2(c.subtotal_neto + mv.amount);
+                pm.ingresos = round2(pm.ingresos + mv.amount);
+                pm.neto = round2(pm.neto + mv.amount);
+                break;
+            case 'GASTO':
+                totalGastos = round2(totalGastos + mv.amount);
+                c.gastos = round2(c.gastos + mv.amount);
+                c.subtotal_neto = round2(c.subtotal_neto - mv.amount);
+                pm.gastos = round2(pm.gastos + mv.amount);
+                pm.neto = round2(pm.neto - mv.amount);
+                break;
+            case 'DEVOLUCION':
+                totalDevoluciones = round2(totalDevoluciones + mv.amount);
+                c.devoluciones = round2(c.devoluciones + mv.amount);
+                c.subtotal_neto = round2(c.subtotal_neto - mv.amount);
+                pm.gastos = round2(pm.gastos + mv.amount);
+                pm.neto = round2(pm.neto - mv.amount);
+                break;
+            case 'CANCELACION':
+                // Solo auditoría: no distorsiona efectivo real
+                totalCancelaciones = round2(totalCancelaciones + mv.amount);
+                c.cancelaciones = round2(c.cancelaciones + mv.amount);
+                break;
+        }
+        c.total = c.total_ingresos;
+    }
+
+    const totalIngresos = round2(totalFacturacion + totalAbonos + totalOtrasEntradas);
+    const balanceOperativo = round2(totalIngresos - totalGastos - totalDevoluciones);
+    const totalNetoEsperado = round2(saldoInicial + balanceOperativo);
+
+    const porUsuario = Array.from(cashierMap.values())
+        .sort((a, b) => b.total_ingresos - a.total_ingresos);
+
+    const sumaIngresosCajeros = round2(porUsuario.reduce((acc, u) => acc + u.total_ingresos, 0));
+    const sumaNetoCajeros = round2(porUsuario.reduce((acc, u) => acc + u.subtotal_neto, 0));
+
+    const porMetodoPago = Object.values(methodMap).filter(m => m.ingresos > 0 || m.gastos > 0 || m.metodo === 'efectivo');
+
+    // Verificar si ya existe cierre guardado para esa fecha (cuando es día único)
+    let cierreGuardado = null;
+    if (sDate === eDate) {
+        try {
+            const [savedRows] = await pool.query(
+                `SELECT id, closing_date, shift_label, closed_by_user_id, closed_by_username,
+                        opening_balance, total_billing, total_abonos, total_other_income,
+                        total_income, total_expenses, total_cancellations, net_expected, notes, created_at
+                 FROM daily_closings
+                 WHERE closing_date = ?
+                 ORDER BY created_at DESC LIMIT 1`,
+                [sDate]
+            );
+            if (savedRows.length > 0) cierreGuardado = savedRows[0];
+        } catch (_) {
+            // Si la tabla aún no existe en algún entorno, no romper
+        }
+    }
+
+    return {
+        // Campos retrocompatibles
+        ingresos: totalIngresos,
+        egresos: totalGastos,
+        devoluciones: totalDevoluciones,
+        balance_dia: balanceOperativo,
+        por_usuario: porUsuario,
+        sesiones: sessionRows,
+        // Nuevos bloques detallados de cuadre contable
+        resumen: {
+            fecha_inicio: sDate,
+            fecha_fin: eDate,
+            saldo_inicial: saldoInicial,
+            total_facturacion: totalFacturacion,
+            total_abonos: totalAbonos,
+            total_otras_entradas: totalOtrasEntradas,
+            total_ingresos: totalIngresos,
+            total_gastos: totalGastos,
+            total_devoluciones: totalDevoluciones,
+            total_cancelaciones: totalCancelaciones,
+            balance_operativo: balanceOperativo,
+            total_neto_esperado: totalNetoEsperado
+        },
+        por_metodo_pago: porMetodoPago,
+        movimientos,
+        cuadre_verificado: {
+            suma_ingresos_cajeros: sumaIngresosCajeros,
+            total_ingresos_general: totalIngresos,
+            diferencia_ingresos: round2(totalIngresos - sumaIngresosCajeros),
+            suma_neto_cajeros: sumaNetoCajeros,
+            balance_operativo_general: balanceOperativo,
+            diferencia_neto: round2(balanceOperativo - sumaNetoCajeros),
+            cuadra_exacto: Math.abs(totalIngresos - sumaIngresosCajeros) < 0.01 && Math.abs(balanceOperativo - sumaNetoCajeros) < 0.01
+        },
+        cierre_guardado: cierreGuardado
+    };
+}
+
 exports.getDailyClosing = async (req, res) => {
     let pool;
     try {
@@ -264,70 +577,209 @@ exports.getDailyClosing = async (req, res) => {
         const eDate = endDate || sDate;
 
         pool = await db.getConnection();
+        const report = await buildDailyClosingReport(pool, sDate, eDate);
+        res.json(report);
+    } catch (err) {
+        console.error('getDailyClosing Error:', err);
+        res.status(500).json({ error: 'Closing Error', msg: err.message });
+    } finally {
+        if (pool) pool.release();
+    }
+};
 
-        // 1. Sales Income (S├│lo comprobantes no anulados y con estado exitoso)
-        const [salesRows] = await pool.query(
-            "SELECT SUM(amount) as total FROM transactions WHERE (status = 'SUCCESS' OR status = 'COMPLETED') AND type != 'void' AND DATE(CONVERT_TZ(created_at, '+00:00', '-06:00')) BETWEEN ? AND ?",
-            [sDate, eDate]
+// Guardar Cierre Diario Inmutable en BD
+exports.saveDailyClosing = async (req, res) => {
+    let pool;
+    try {
+        const { closing_date, shift_label, notes, current_user_id } = req.body;
+        const targetDate = closing_date || getTodayManagua();
+        const shift = (shift_label || 'DIA_COMPLETO').trim().toUpperCase().slice(0, 50);
+        const userId = req.user?.id || current_user_id || 1;
+
+        pool = await db.getConnection();
+
+        // Evitar duplicados para la misma fecha y turno
+        const [existing] = await pool.query(
+            'SELECT id, created_at FROM daily_closings WHERE closing_date = ? AND shift_label = ? LIMIT 1',
+            [targetDate, shift]
         );
-        const salesTotal = parseFloat(salesRows[0].total || 0);
+        if (existing.length > 0) {
+            return res.status(409).json({
+                msg: `Ya existe un cierre guardado para ${targetDate} (${shift}).`,
+                existingId: existing[0].id
+            });
+        }
 
-        // 2. Manual Cash Movements (Detecting Refunds by type or prefix)
-        const [moveRows] = await pool.query(
-            "SELECT type, amount, description FROM cash_movements WHERE DATE(CONVERT_TZ(created_at, '+00:00', '-06:00')) BETWEEN ? AND ?",
-            [sDate, eDate]
+        const [uRows] = await pool.query('SELECT username FROM users WHERE id = ? LIMIT 1', [userId]);
+        const username = uRows[0]?.username || req.user?.username || 'Sistema';
+
+        const report = await buildDailyClosingReport(pool, targetDate, targetDate);
+        const r = report.resumen;
+
+        const [insertRes] = await pool.query(
+            `INSERT INTO daily_closings (
+                closing_date, shift_label, closed_by_user_id, closed_by_username,
+                opening_balance, total_billing, total_abonos, total_other_income,
+                total_income, total_expenses, total_cancellations, net_expected,
+                payment_methods_json, cashiers_breakdown_json, movements_snapshot_json, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                targetDate, shift, userId, username,
+                r.saldo_inicial, r.total_facturacion, r.total_abonos, r.total_otras_entradas,
+                r.total_ingresos, r.total_gastos, r.total_cancelaciones, r.total_neto_esperado,
+                JSON.stringify(report.por_metodo_pago),
+                JSON.stringify(report.por_usuario),
+                JSON.stringify(report.movimientos),
+                notes || null
+            ]
         );
 
-        let manualIn = 0;
-        let manualOut = 0;
-        let devoluciones = 0;
-        moveRows.forEach(r => {
-            if (r.type === 'IN') {
-                manualIn += parseFloat(r.amount);
-            } else if (r.type === 'REFUND') {
-                devoluciones += parseFloat(r.amount);
-            } else if (r.type === 'OUT') {
-                // Check for refund prefix in fallback scenario
-                if (r.description && r.description.includes('[REEMB]')) {
-                    devoluciones += parseFloat(r.amount);
-                } else {
-                    manualOut += parseFloat(r.amount);
-                }
-            }
+        await logAudit(pool, req, {
+            action: 'GUARDAR_CIERRE_DIARIO',
+            entityType: 'daily_closing',
+            entityId: insertRes.insertId,
+            newValues: {
+                closing_date: targetDate,
+                shift_label: shift,
+                total_income: r.total_ingresos,
+                total_expenses: r.total_gastos,
+                net_expected: r.total_neto_esperado,
+                cuadra_exacto: report.cuadre_verificado.cuadra_exacto
+            },
+            description: `Cierre diario guardado (${targetDate} - ${shift}). Ingresos: C$ ${r.total_ingresos.toFixed(2)}, Gastos: C$ ${r.total_gastos.toFixed(2)}, Neto Esperado: C$ ${r.total_neto_esperado.toFixed(2)}`,
+            userIdOverride: userId,
+            usernameOverride: username
         });
 
-        // 3. Breakdown by User
-        const [userRows] = await pool.query(`
-            SELECT COALESCE(u.username, 'Sistema') as username, SUM(t.amount) as total
-            FROM transactions t
-            LEFT JOIN users u ON t.collector_id = u.id
-            WHERE (t.status = 'SUCCESS' OR t.status = 'COMPLETED') AND t.type != 'void' AND DATE(CONVERT_TZ(t.created_at, '+00:00', '-06:00')) BETWEEN ? AND ?
-            GROUP BY t.collector_id, u.username
-        `, [sDate, eDate]);
+        const [savedRow] = await pool.query('SELECT * FROM daily_closings WHERE id = ?', [insertRes.insertId]);
+        res.status(201).json({
+            msg: 'Cierre diario guardado correctamente.',
+            closing: savedRow[0]
+        });
+    } catch (err) {
+        console.error('saveDailyClosing Error:', err);
+        res.status(500).json({ msg: 'Error al guardar el cierre diario: ' + err.message });
+    } finally {
+        if (pool) pool.release();
+    }
+};
 
-        // 4. Session Closures (for Auditing)
-        const [sessionRows] = await pool.query(`
-            SELECT s.id, s.session_type, s.start_time, s.end_time, s.status, 
-                   s.start_amount, s.end_amount_system, s.end_amount_physical, 
-                   s.difference, s.closing_note, u.username
-            FROM cash_sessions s
-            LEFT JOIN users u ON s.user_id = u.id
-            WHERE DATE(CONVERT_TZ(s.start_time, '+00:00', '-06:00')) BETWEEN ? AND ?
-            ORDER BY s.start_time DESC
-        `, [sDate, eDate]);
+// Listar histórico de cierres diarios guardados
+exports.getSavedDailyClosings = async (req, res) => {
+    let pool;
+    try {
+        const { startDate, endDate, limit } = req.query;
+        pool = await db.getConnection();
+        const params = [];
+        let where = 'WHERE 1=1';
+
+        if (startDate) {
+            where += ' AND closing_date >= ?';
+            params.push(startDate);
+        }
+        if (endDate) {
+            where += ' AND closing_date <= ?';
+            params.push(endDate);
+        }
+
+        const lim = Math.min(parseInt(limit, 10) || 50, 200);
+        const [rows] = await pool.query(
+            `SELECT id, closing_date, shift_label, closed_by_user_id, closed_by_username,
+                    opening_balance, total_billing, total_abonos, total_other_income,
+                    total_income, total_expenses, total_cancellations, net_expected,
+                    payment_methods_json, cashiers_breakdown_json, notes, created_at
+             FROM daily_closings
+             ${where}
+             ORDER BY closing_date DESC, created_at DESC
+             LIMIT ?`,
+            [...params, lim]
+        );
+
+        res.json(rows);
+    } catch (err) {
+        console.error('getSavedDailyClosings Error:', err);
+        res.status(500).json({ msg: 'Error consultando historial de cierres' });
+    } finally {
+        if (pool) pool.release();
+    }
+};
+
+// Consultar detalle completo de un cierre diario guardado
+exports.getSavedDailyClosingById = async (req, res) => {
+    let pool;
+    try {
+        pool = await db.getConnection();
+        const [rows] = await pool.query('SELECT * FROM daily_closings WHERE id = ? LIMIT 1', [req.params.id]);
+        if (rows.length === 0) return res.status(404).json({ msg: 'Cierre no encontrado' });
+        res.json(rows[0]);
+    } catch (err) {
+        console.error('getSavedDailyClosingById Error:', err);
+        res.status(500).json({ msg: 'Error consultando cierre' });
+    } finally {
+        if (pool) pool.release();
+    }
+};
+
+// Consultar Bitácora de Auditoría (con filtros por fecha, usuario, acción y búsqueda)
+exports.getAuditLogs = async (req, res) => {
+    let pool;
+    try {
+        const { startDate, endDate, userId, action, search, page, limit } = req.query;
+        pool = await db.getConnection();
+
+        const where = ['1=1'];
+        const params = [];
+
+        if (startDate) {
+            where.push("DATE(CONVERT_TZ(created_at, '+00:00', '-06:00')) >= ?");
+            params.push(startDate);
+        }
+        if (endDate) {
+            where.push("DATE(CONVERT_TZ(created_at, '+00:00', '-06:00')) <= ?");
+            params.push(endDate);
+        }
+        if (userId) {
+            where.push('user_id = ?');
+            params.push(userId);
+        }
+        if (action && action !== 'ALL') {
+            where.push('action = ?');
+            params.push(action);
+        }
+        if (search) {
+            const like = `%${search}%`;
+            where.push('(username LIKE ? OR description LIKE ? OR entity_type LIKE ? OR entity_id LIKE ?)');
+            params.push(like, like, like, like);
+        }
+
+        const pageNum = Math.max(1, parseInt(page, 10) || 1);
+        const pageSize = Math.min(Math.max(1, parseInt(limit, 10) || 50), 200);
+        const offset = (pageNum - 1) * pageSize;
+
+        const whereSql = where.join(' AND ');
+        const [[countRow]] = await pool.query(`SELECT COUNT(*) as total FROM audit_logs WHERE ${whereSql}`, params);
+        const [rows] = await pool.query(
+            `SELECT id, user_id, username, action, entity_type, entity_id,
+                    old_values, new_values, description, ip_address, created_at
+             FROM audit_logs
+             WHERE ${whereSql}
+             ORDER BY created_at DESC
+             LIMIT ? OFFSET ?`,
+            [...params, pageSize, offset]
+        );
 
         res.json({
-            ingresos: salesTotal + manualIn,
-            egresos: manualOut,
-            devoluciones: devoluciones,
-            balance_dia: (salesTotal + manualIn) - manualOut - devoluciones,
-            por_usuario: userRows,
-            sesiones: sessionRows
+            data: rows,
+            pagination: {
+                total: countRow.total || 0,
+                page: pageNum,
+                limit: pageSize,
+                totalPages: Math.ceil((countRow.total || 0) / pageSize)
+            }
         });
-
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Closing Error' });
+        console.error('getAuditLogs Error:', err);
+        res.status(500).json({ msg: 'Error consultando bitácora de auditoría' });
     } finally {
         if (pool) pool.release();
     }
@@ -384,14 +836,14 @@ exports.getDailyDetails = async (req, res) => {
             ORDER BY t.created_at DESC
         `, [sDate, eDate]);
 
-        // 2. Manual Cash Movements
+        // 2. Manual Cash Movements (usa m.user_id si existe, fallback a s.user_id)
         const [moveRows] = await pool.query(`
             SELECT 
                 m.id, 
                 m.created_at, 
                 m.amount, 
                 m.type, 
-                'cash' as payment_method,
+                COALESCE(m.payment_method, 'cash') as payment_method,
                 m.description,
                 'N/A' as reference_id,
                 NULL as details_json,
@@ -403,7 +855,7 @@ exports.getDailyDetails = async (req, res) => {
                 u.role as collector_role
             FROM cash_movements m
             LEFT JOIN cash_sessions s ON m.session_id = s.id
-            LEFT JOIN users u ON s.user_id = u.id
+            LEFT JOIN users u ON COALESCE(m.user_id, s.user_id) = u.id
             WHERE DATE(CONVERT_TZ(m.created_at, '+00:00', '-06:00')) BETWEEN ? AND ?
             ORDER BY m.created_at DESC
         `, [sDate, eDate]);
@@ -426,7 +878,13 @@ exports.getDailyDetails = async (req, res) => {
                 const isCancelled = item.status === 'CANCELLED';
                 
                 if (item.category === 'TRANSACTION') {
-                    if (!isCancelled) sales += val;
+                    if (!isCancelled) {
+                        if (String(item.type || '').toUpperCase() === 'OUT') {
+                            manualOut += val;
+                        } else {
+                            sales += val;
+                        }
+                    }
                 } else if (item.type === 'IN') {
                     manualIn += val;
                 } else if (item.type === 'REFUND') {
@@ -912,6 +1370,7 @@ exports.exportServiceOrdersXLS = async (req, res) => {
         const eDate = endDate || sDate;
 
         const db = require('../config/db');
+const { logAudit } = require('../utils/auditLogger');
         const pool = await db.getConnection();
 
         let query = `

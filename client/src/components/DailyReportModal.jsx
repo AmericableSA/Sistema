@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import styled, { keyframes, css } from 'styled-components';
 import { FaPrint, FaTimes, FaCalendarAlt, FaSearch } from 'react-icons/fa';
 
@@ -149,6 +149,8 @@ const DailyReportModal = ({ onClose }) => {
         grandTotal: {}
     });
     const [loading, setLoading] = useState(true);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [typeFilter, setTypeFilter] = useState('ALL');
 
     const fetchReport = async () => {
         setLoading(true);
@@ -209,7 +211,22 @@ const DailyReportModal = ({ onClose }) => {
     // Helper: Render Section
     const renderSection = (title, icon, groupData, colorTheme) => {
         const { data: rows, sessions, summary } = groupData;
-        const hasData = rows.length > 0;
+        const filteredRows = (rows || []).filter(row => {
+            const isCancelled = row.status === 'CANCELLED';
+            const isOut = row.type === 'OUT' || row.type === 'REFUND';
+            if (typeFilter === 'IN' && (isCancelled || isOut)) return false;
+            if (typeFilter === 'OUT' && (isCancelled || !isOut)) return false;
+            if (typeFilter === 'CANCELLED' && !isCancelled) return false;
+            if (!searchTerm.trim()) return true;
+            const q = searchTerm.toLowerCase();
+            return (
+                String(row.client_name || '').toLowerCase().includes(q) ||
+                String(row.description || '').toLowerCase().includes(q) ||
+                String(row.collector || '').toLowerCase().includes(q) ||
+                String(row.contract_number || '').toLowerCase().includes(q)
+            );
+        });
+        const hasData = filteredRows.length > 0;
 
         // Find latest session for display
         const mainSession = sessions.length > 0 ? sessions[0] : null;
@@ -276,9 +293,10 @@ const DailyReportModal = ({ onClose }) => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {rows.map((row, i) => {
+                                        {filteredRows.map((row, i) => {
                                             const isCancelled = row.status === 'CANCELLED';
-                                            const isIncome = row.type === 'SALE' || row.type === 'IN' || row.category === 'TRANSACTION';
+                                            const isOut = row.type === 'OUT' || row.type === 'REFUND';
+                                            const isIncome = !isOut && (row.type === 'SALE' || row.type === 'IN' || row.category === 'TRANSACTION');
                                             return (
                                                 <tr key={i} style={{ opacity: isCancelled ? 0.55 : 1 }}>
                                                     <td style={{ fontFamily: 'monospace', color: '#94a3b8' }}>
@@ -288,8 +306,8 @@ const DailyReportModal = ({ onClose }) => {
                                                         {isCancelled ? (
                                                             <span style={{ padding: '0.35rem 0.65rem', borderRadius: '8px', fontSize: '0.75rem', fontWeight: '700', letterSpacing: '0.05em', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}>ANULADO</span>
                                                         ) : (
-                                                            <Badge type={row.category === 'TRANSACTION' ? 'SALE' : row.type}>
-                                                                {row.category === 'TRANSACTION' ? 'COBRO' : (row.type === 'IN' ? 'INGRESO' : 'SALIDA')}
+                                                            <Badge type={isOut ? 'OUT' : (row.category === 'TRANSACTION' ? 'SALE' : row.type)}>
+                                                                {isOut ? 'SALIDA' : (row.category === 'TRANSACTION' ? 'COBRO' : 'INGRESO')}
                                                             </Badge>
                                                         )}
                                                     </td>
@@ -355,6 +373,26 @@ const DailyReportModal = ({ onClose }) => {
                                     style={{ background: 'transparent', border: 'none', color: 'white', fontFamily: 'inherit', outline: 'none', fontWeight: '500' }}
                                 />
                             </InputGroup>
+                            <InputGroup style={{ flex: '1 1 200px' }}>
+                                <FaSearch color="#94a3b8" />
+                                <input
+                                    type="text"
+                                    placeholder="Buscar cliente, concepto o cajero..."
+                                    value={searchTerm}
+                                    onChange={e => setSearchTerm(e.target.value)}
+                                    style={{ background: 'transparent', border: 'none', color: 'white', fontFamily: 'inherit', outline: 'none', width: '100%' }}
+                                />
+                            </InputGroup>
+                            <select
+                                value={typeFilter}
+                                onChange={e => setTypeFilter(e.target.value)}
+                                style={{ background: 'rgba(15, 23, 42, 0.6)', color: 'white', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px', padding: '0.6rem 0.9rem', outline: 'none' }}
+                            >
+                                <option value="ALL" style={{ background: '#1e293b' }}>Todos</option>
+                                <option value="IN" style={{ background: '#1e293b' }}>Ingresos</option>
+                                <option value="OUT" style={{ background: '#1e293b' }}>Salidas</option>
+                                <option value="CANCELLED" style={{ background: '#1e293b' }}>Anulados</option>
+                            </select>
                             <ActionButton id="btn-export-daily" onClick={handleExport}>
                                 <FaPrint /> Exportar Excel
                             </ActionButton>

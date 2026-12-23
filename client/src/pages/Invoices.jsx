@@ -1,18 +1,18 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import styled, { keyframes, css } from 'styled-components';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
-    FaArrowLeft, FaPlus, FaSearch, FaFileInvoiceDollar,
-    FaCalendarAlt, FaCheckCircle, FaExclamationCircle, FaClock,
-    FaMoneyBillWave, FaTrashAlt, FaTimes, FaStore,
-    FaFilter, FaReceipt, FaUserPlus
+    FaArrowLeft, FaPlus, FaSearch, FaFileInvoiceDollar, FaClock,
+    FaMoneyBillWave, FaTrashAlt, FaStore, FaUserPlus, FaCheckCircle
 } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../service/api';
 import { API_URL } from '../service/api';
+import {
+    Card, KpiCard, Button, Badge, Input, Select, Modal, SkeletonLoader, ResponsiveTable, Tabular
+} from '../components/ui';
+import { useToast } from '../components/ui/ToastContext';
 
-// --- HELPERS ---
 const getTodayManaguaISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Managua' });
 
 const formatDateManagua = (isoString) => {
@@ -23,117 +23,15 @@ const formatDateManagua = (isoString) => {
     }).format(date);
 };
 
-// --- STYLES (DARK PREMIUM) ---
-const fadeIn = keyframes`from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); }`;
-
-const PageWrapper = styled.div`
-    padding: clamp(1rem, 3vw, 2.5rem); 
-    background: #0f172a; /* Dark Background */
-    min-height: 100vh; 
-    font-family: 'Inter', system-ui, sans-serif;
-    color: #f8fafc;
-    animation: ${fadeIn} 0.5s ease-out;
-`;
-
-const HeaderContainer = styled.div`
-    display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1.5rem;
-`;
-
-const Title = styled.h1`
-    font-size: clamp(1.8rem, 2.5vw, 2.2rem); color: #f8fafc; display: flex; align-items: center; gap: 0.75rem; margin: 0; font-weight: 800;
-    svg { color: #3b82f6; }
-`;
-const Subtitle = styled.p`color: #94a3b8; margin: 0.5rem 0 0 0; font-size: 1rem;`;
-
-const ActionButtons = styled.div`
-    display: flex; gap: 0.75rem; flex-wrap: wrap;
-    @media (max-width: 600px) { width: 100%; button, a { flex: 1; } }
-`;
-
-const Button = styled.button`
-    padding: 0.75rem 1.25rem; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; transition: all 0.2s;
-    ${props => props.$primary && css`
-        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: white;
-        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.3);
-        &:hover { transform: translateY(-2px); box-shadow: 0 6px 15px rgba(37, 99, 235, 0.4); }
-    `}
-    ${props => props.$secondary && css`
-        background: rgba(30, 41, 59, 0.5); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.2);
-        &:hover { background: rgba(51, 65, 85, 0.8); border-color: #94a3b8; }
-    `}
-    ${props => props.$danger && css`background: rgba(239, 68, 68, 0.2); color: #fca5a5; &:hover { background: rgba(239, 68, 68, 0.3); }`}
-`;
-
-const BackButton = styled(Link)`
-    padding: 0.75rem 1.25rem; background: rgba(30, 41, 59, 0.5); color: #e2e8f0; border-radius: 12px; font-weight: 600; text-decoration: none; display: flex; align-items: center; gap: 0.5rem; border: 1px solid rgba(148, 163, 184, 0.2);
-    &:hover { background: rgba(51, 65, 85, 0.8); }
-`;
-
-const StatsGrid = styled.div`display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.5rem; margin-bottom: 2.5rem;`;
-const StatCard = styled.div`
-    background: rgba(30, 41, 59, 0.4); backdrop-filter: blur(10px); padding: 1.75rem; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.05); position: relative; overflow: hidden;
-    &::before { content: ''; position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: ${props => props.color}; }
-    .value { font-size: 2rem; font-weight: 800; color: #f8fafc; margin: 0.5rem 0; }
-    .label { font-size: 0.85rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; }
-`;
-
-const Toolbar = styled.div`
-    background: rgba(30, 41, 59, 0.4); backdrop-filter: blur(10px); padding: 1rem; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.05); display: flex; flex-direction: column; gap: 1.5rem; margin-bottom: 2rem;
-`;
-
-const FilterTabs = styled.div`display: flex; gap: 1rem; overflow-x: auto; padding-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.05);`;
-const TabButton = styled.button`
-    background: ${props => props.active ? props.activeBg : 'transparent'}; color: ${props => props.active ? props.activeColor : '#94a3b8'};
-    padding: 0.5rem 1rem; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; display: flex; gap: 0.5rem; align-items: center;
-    &:hover { background: rgba(255,255,255,0.05); }
-`;
-
-const SearchContainer = styled.div`
-    position: relative; flex: 2; input { width: 100%; padding: 0.8rem 1rem 0.8rem 2.8rem; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; color: white; &:focus { border-color: #3b82f6; outline: none; } } svg { position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: #64748b; }
-`;
-const FilterGroup = styled.div`
-    flex: 1; display: flex; flex-direction: column; gap: 0.4rem; label { font-size: 0.8rem; color: #94a3b8; }
-    select, input { background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(148, 163, 184, 0.2); color: white; padding: 0.7rem; border-radius: 8px; width: 100%; }
-`;
-
-const InvoicesGrid = styled.div`display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1.5rem;`;
-const InvoiceCard = styled.div`
-    background: rgba(30, 41, 59, 0.4); border-radius: 20px; border: 1px solid rgba(255,255,255,0.05); overflow: hidden; display: flex; flex-direction: column; transition: transform 0.2s;
-    &:hover { transform: translateY(-4px); border-color: rgba(255,255,255,0.1); }
-    .header { padding: 1.25rem; background: rgba(255,255,255,0.02); display: flex; justify-content: space-between; align-items: center; }
-    .body { padding: 1.25rem; flex: 1; }
-    .row { display: flex; justify-content: space-between; margin-bottom: 0.8rem; font-size: 0.9rem; color: #cbd5e1; }
-    .amount { font-size: 1.5rem; font-weight: 800; color: #f8fafc; text-align: right; }
-    .footer { padding: 1rem; border-top: 1px solid rgba(255,255,255,0.05); display: flex; gap: 0.5rem; background: rgba(15, 23, 42, 0.3); }
-`;
-const StatusBadge = styled.span`padding: 0.3rem 0.8rem; border-radius: 99px; font-size: 0.75rem; font-weight: 700; background: ${props => props.bg}; color: ${props => props.text};`;
-
-// Modal Styles
-const ModalOverlay = styled.div`position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(5px); display: flex; justify-content: center; align-items: center; z-index: 1000;`;
-const ModalContent = styled.div`background: #1e293b; padding: 2rem; border-radius: 20px; width: 95%; max-width: 500px; border: 1px solid rgba(255,255,255,0.1); color: white; h2 { margin-top: 0; margin-bottom: 1.5rem; }`;
-const FormGroup = styled.div`margin-bottom: 1rem; label { display: block; margin-bottom: 0.5rem; color: #94a3b8; } input, select, textarea { width: 100%; padding: 0.8rem; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; &:focus { border-color: #3b82f6; outline: none; } }`;
-
-const Alert = ({ info, onClose }) => {
-    if (!info.show) return null;
-    return (
-        <ModalOverlay onClick={onClose}>
-            <ModalContent style={{ maxWidth: '400px', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                <div style={{ fontSize: '3rem', marginBottom: '1rem', color: info.type === 'error' ? '#ef4444' : '#22c55e' }}>
-                    {info.type === 'error' ? <FaTimes /> : <FaCheckCircle />}
-                </div>
-                <h3>{info.title}</h3>
-                <p style={{ color: '#94a3b8', marginBottom: '1.5rem' }}>{info.message}</p>
-                <Button $primary style={{ width: '100%', justifyContent: 'center' }} onClick={onClose}>OK</Button>
-            </ModalContent>
-        </ModalOverlay>
-    );
-};
-
 const Invoices = () => {
+    const navigate = useNavigate();
     const { token } = useAuth();
+    const toast = useToast();
+
     const [invoices, setInvoices] = useState([]);
     const [providers, setProviders] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
     const [refreshTrigger, setRefreshTrigger] = useState(0);
     const [filter, setFilter] = useState('PENDIENTE');
     const [searchTerm, setSearchTerm] = useState('');
@@ -142,247 +40,340 @@ const Invoices = () => {
     const [showProviderModal, setShowProviderModal] = useState(false);
     const [showPayModal, setShowPayModal] = useState(false);
     const [selectedInvoice, setSelectedInvoice] = useState(null);
-    const [alertInfo, setAlertInfo] = useState({ show: false, title: '', message: '', type: 'info' });
+    const [confirmDeleteInv, setConfirmDeleteInv] = useState(null);
 
-    const [formData, setFormData] = useState({ proveedor: '', numero_factura: '', fecha_emision: getTodayManaguaISO(), fecha_vencimiento: '', monto_total: '', notas: '' });
+    const [formData, setFormData] = useState({
+        proveedor: '',
+        numero_factura: '',
+        fecha_emision: getTodayManaguaISO(),
+        fecha_vencimiento: '',
+        monto_total: '',
+        notas: ''
+    });
     const [provData, setProvData] = useState({ nombre: '', contacto: '', telefono: '', email: '', direccion: '' });
     const [payData, setPayData] = useState({ amount: '', reference: '' });
 
-    const showAlert = (title, message, type = 'info') => setAlertInfo({ show: true, title, message, type });
+    const fmt = useCallback(
+        (v) => new Intl.NumberFormat('es-NI', { style: 'currency', currency: 'NIO' }).format(Number(v) || 0),
+        []
+    );
 
     useEffect(() => {
         if (!token) return;
         const load = async () => {
             setLoading(true);
             try {
-                // Load Providers Independent of Invoices
-                try {
-                    const provRes = await axios.get(`${API_URL}/providers`, { headers: { Authorization: `Bearer ${token}` } });
-                    setProviders(Array.isArray(provRes.data) ? provRes.data : []);
-                } catch (e) { console.error("Error loading providers:", e); }
-
-                // Load Invoices
-                try {
-                    const invRes = await api.fetchProviderInvoices(token);
-                    setInvoices(Array.isArray(invRes) ? invRes : []);
-                } catch (e) { console.error("Error loading invoices:", e); }
-
-            } catch (e) { console.error(e); } finally { setLoading(false); }
+                const [provRes, invRes] = await Promise.all([
+                    axios.get(`${API_URL}/providers`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ data: [] })),
+                    api.fetchProviderInvoices(token).catch(() => [])
+                ]);
+                setProviders(Array.isArray(provRes.data) ? provRes.data : []);
+                setInvoices(Array.isArray(invRes) ? invRes : []);
+            } catch (e) {
+                console.error(e);
+                toast.error('Error cargando cuentas por pagar.');
+            } finally {
+                setLoading(false);
+            }
         };
         load();
-    }, [token, refreshTrigger]);
+    }, [token, refreshTrigger, toast]);
 
     const handleCreateProvider = async (e) => {
         e.preventDefault();
+        if (submitting) return;
+        setSubmitting(true);
         try {
             await api.createProvider(provData, token);
             setRefreshTrigger(p => p + 1);
             setShowProviderModal(false);
             setProvData({ nombre: '', contacto: '', telefono: '', email: '', direccion: '' });
-            showAlert("Éxito", "Proveedor registrado correctamente", "success");
-        } catch (e) { showAlert("Error", "No se pudo crear el proveedor", "error"); }
+            toast.success('Proveedor registrado correctamente.');
+        } catch {
+            toast.error('No se pudo crear el proveedor.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const handleCreateInvoice = async (e) => {
         e.preventDefault();
+        if (submitting) return;
+        setSubmitting(true);
         try {
             await api.createProviderInvoice(formData, token);
             setRefreshTrigger(p => p + 1);
             setShowCreateModal(false);
-            setFormData({ ...formData, numero_factura: '', monto_total: '', notas: '' });
-            showAlert("Éxito", "Factura registrada", "success");
-        } catch (e) { showAlert("Error", "Error al registrar factura", "error"); }
+            setFormData(f => ({ ...f, numero_factura: '', monto_total: '', notas: '' }));
+            toast.success('Factura registrada correctamente.');
+        } catch {
+            toast.error('Error al registrar la factura.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const handlePay = async (e) => {
         e.preventDefault();
+        if (!selectedInvoice || submitting) return;
+        setSubmitting(true);
         try {
             const payAmount = parseFloat(payData.amount);
-            const total = parseFloat(selectedInvoice.monto_total);
-            const paid = parseFloat(selectedInvoice.monto_abonado);
+            const total = parseFloat(selectedInvoice.monto_total || 0);
+            const paid = parseFloat(selectedInvoice.monto_abonado || 0);
             const pending = total - paid;
-
-            const newStatus = (payAmount >= pending - 0.1) ? 'PAGADA' : 'PENDIENTE'; // Simple logic
+            const newStatus = payAmount >= pending - 0.1 ? 'PAGADA' : 'PENDIENTE';
 
             await api.payProviderInvoice(selectedInvoice.id, payAmount, payData.reference, newStatus, token);
             setRefreshTrigger(p => p + 1);
             setShowPayModal(false);
-            showAlert("Abono", "Pago registrado correctamente", "success");
-        } catch (e) { showAlert("Error", "Falló el pago", "error"); }
+            setPayData({ amount: '', reference: '' });
+            toast.success('Pago registrado correctamente y reflejado en caja.');
+        } catch {
+            toast.error('No se pudo procesar el pago.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    const handleDelete = async (id) => {
-        if (!window.confirm("Eliminar factura?")) return;
+    const confirmDeleteAction = async () => {
+        if (!confirmDeleteInv || submitting) return;
+        setSubmitting(true);
         try {
-            await api.deleteProviderInvoice(id, token);
+            await api.deleteProviderInvoice(confirmDeleteInv.id, token);
+            setConfirmDeleteInv(null);
             setRefreshTrigger(p => p + 1);
-        } catch (e) { console.error(e); }
+            toast.success('Factura eliminada correctamente.');
+        } catch {
+            toast.error('No se pudo eliminar la factura.');
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    // Filter Logic
     const filtered = useMemo(() => {
-        let data = invoices.filter(inv => {
-            const status = inv.monto_abonado >= (inv.monto_total - 0.1) ? 'PAGADA' : 'PENDIENTE';
-            // Simplified status logic for brevity, can enhance
+        const q = searchTerm.trim().toLowerCase();
+        return invoices.filter(inv => {
+            const total = parseFloat(inv.monto_total || 0);
+            const paid = parseFloat(inv.monto_abonado || 0);
+            const status = paid >= total - 0.1 ? 'PAGADA' : 'PENDIENTE';
             if (filter !== 'TODAS' && filter !== status) return false;
-            return true;
+            if (!q) return true;
+            return (
+                String(inv.proveedor || '').toLowerCase().includes(q) ||
+                String(inv.numero_factura || '').toLowerCase().includes(q)
+            );
         });
-        if (searchTerm) data = data.filter(i => i.proveedor?.toLowerCase().includes(searchTerm.toLowerCase()));
-        return data;
     }, [invoices, filter, searchTerm]);
 
     const stats = useMemo(() => {
-        const total = invoices.reduce((acc, i) => acc + (parseFloat(i.monto_total) - parseFloat(i.monto_abonado)), 0);
-        return { totalDebt: total, count: invoices.length };
+        let totalDebt = 0;
+        let totalPaid = 0;
+        invoices.forEach(i => {
+            const total = parseFloat(i.monto_total || 0);
+            const paid = parseFloat(i.monto_abonado || 0);
+            totalPaid += paid;
+            totalDebt += Math.max(0, total - paid);
+        });
+        return { totalDebt, totalPaid, count: invoices.length };
     }, [invoices]);
 
+    const columns = useMemo(() => [
+        {
+            key: 'proveedor',
+            label: 'Proveedor',
+            render: (inv) => (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: '#f8fafc' }}>
+                    <FaStore color="#60a5fa" /> {inv.proveedor || '—'}
+                </div>
+            )
+        },
+        {
+            key: 'numero_factura',
+            label: 'N° Factura',
+            render: (inv) => <Tabular style={{ color: '#a5b4fc', fontWeight: 700 }}>#{inv.numero_factura || 'S/N'}</Tabular>
+        },
+        {
+            key: 'fecha_vencimiento',
+            label: 'Vencimiento',
+            render: (inv) => <Tabular>{formatDateManagua(inv.fecha_vencimiento)}</Tabular>
+        },
+        {
+            key: 'monto_total',
+            label: 'Total',
+            align: 'right',
+            render: (inv) => <Tabular>{fmt(inv.monto_total)}</Tabular>
+        },
+        {
+            key: 'balance',
+            label: 'Saldo Pendiente',
+            align: 'right',
+            render: (inv) => {
+                const balance = Math.max(0, parseFloat(inv.monto_total || 0) - parseFloat(inv.monto_abonado || 0));
+                return (
+                    <Tabular style={{ fontWeight: 800, color: balance > 0.1 ? '#f87171' : '#34d399' }}>
+                        {fmt(balance)}
+                    </Tabular>
+                );
+            }
+        },
+        {
+            key: 'status',
+            label: 'Estado',
+            render: (inv) => {
+                const balance = parseFloat(inv.monto_total || 0) - parseFloat(inv.monto_abonado || 0);
+                const isPaid = balance < 0.1;
+                return <Badge $variant={isPaid ? 'success' : 'warning'}>{isPaid ? 'Pagada' : 'Pendiente'}</Badge>;
+            }
+        },
+        {
+            key: 'actions',
+            label: 'Acciones',
+            align: 'right',
+            render: (inv) => {
+                const balance = parseFloat(inv.monto_total || 0) - parseFloat(inv.monto_abonado || 0);
+                return (
+                    <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                        {balance > 0.1 && (
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                icon={<FaMoneyBillWave />}
+                                onClick={() => { setSelectedInvoice(inv); setPayData({ amount: balance.toFixed(2), reference: '' }); setShowPayModal(true); }}
+                            >
+                                Abonar
+                            </Button>
+                        )}
+                        <Button size="sm" variant="danger" icon={<FaTrashAlt />} onClick={() => setConfirmDeleteInv(inv)} />
+                    </div>
+                );
+            }
+        }
+    ], [fmt]);
+
     return (
-        <PageWrapper>
-            <Alert info={alertInfo} onClose={() => setAlertInfo({ ...alertInfo, show: false })} />
-            <HeaderContainer>
+        <div className="page-container" style={{ padding: 'clamp(0.75rem, 2.2vw, 2rem)', paddingBottom: '5.5rem', maxWidth: '1400px', margin: '0 auto' }}>
+            {/* Header */}
+            <Card style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
                 <div>
-                    <Title><FaFileInvoiceDollar /> Cuentas por Pagar</Title>
-                    <Subtitle>Gestión de Facturas de Proveedores</Subtitle>
+                    <h1 style={{ fontSize: 'clamp(1.35rem, 3vw, 1.9rem)', margin: 0, color: '#f8fafc', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <FaFileInvoiceDollar color="#3b82f6" /> Cuentas por Pagar
+                    </h1>
+                    <p style={{ margin: '0.2rem 0 0', color: '#94a3b8', fontSize: '0.86rem' }}>
+                        Gestión de facturas de proveedores y abonos
+                    </p>
                 </div>
-                <ActionButtons>
-                    <BackButton to="/dashboard"><FaArrowLeft /> Volver</BackButton>
-                    <Button $secondary onClick={() => setShowProviderModal(true)}><FaUserPlus /> Crear Proveedor</Button>
-                    <Button $primary onClick={() => setShowCreateModal(true)}><FaPlus /> Nueva Factura</Button>
-                </ActionButtons>
-            </HeaderContainer>
-
-            <StatsGrid>
-                <StatCard color="#f59e0b">
-                    <div className="icon-wrapper"><FaMoneyBillWave /></div>
-                    <div className="value">C$ {stats.totalDebt.toLocaleString('es-NI', { timeZone: 'America/Managua', hour12: true })}</div>
-                    <div className="label">Deuda Total Pendiente</div>
-                </StatCard>
-                <StatCard color="#3b82f6">
-                    <div className="icon-wrapper"><FaClock /></div>
-                    <div className="value">{stats.count}</div>
-                    <div className="label">Facturas Registradas</div>
-                </StatCard>
-            </StatsGrid>
-
-            <Toolbar>
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-                    <FilterTabs>
-                        <TabButton active={filter === 'PENDIENTE'} activeColor="#3b82f6" activeBg="rgba(59,130,246,0.2)" onClick={() => setFilter('PENDIENTE')}>Pendientes</TabButton>
-                        <TabButton active={filter === 'PAGADA'} activeColor="#22c55e" activeBg="rgba(34,197,94,0.2)" onClick={() => setFilter('PAGADA')}>Pagadas</TabButton>
-                        <TabButton active={filter === 'TODAS'} activeColor="#94a3b8" activeBg="rgba(148,163,184,0.2)" onClick={() => setFilter('TODAS')}>Todas</TabButton>
-                    </FilterTabs>
-                    <SearchContainer>
-                        <FaSearch />
-                        <input placeholder="Buscar por proveedor..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
-                    </SearchContainer>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <Button size="sm" variant="ghost" icon={<FaArrowLeft />} onClick={() => navigate('/')}>Volver</Button>
+                    <Button size="sm" variant="secondary" icon={<FaUserPlus />} onClick={() => setShowProviderModal(true)}>Proveedor</Button>
+                    <Button size="sm" variant="primary" icon={<FaPlus />} onClick={() => setShowCreateModal(true)}>Nueva Factura</Button>
                 </div>
-            </Toolbar>
+            </Card>
 
-            {loading ? <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Cargando...</div> :
-                <InvoicesGrid>
-                    {filtered.map(inv => {
-                        const total = parseFloat(inv.monto_total);
-                        const paid = parseFloat(inv.monto_abonado);
-                        const balance = total - paid;
-                        return (
-                            <InvoiceCard key={inv.id}>
-                                <div className="header">
-                                    <div style={{ fontWeight: '700', color: 'white' }}><FaStore style={{ color: '#94a3b8', marginRight: 5 }} /> {inv.proveedor}</div>
-                                    <StatusBadge bg={balance < 1 ? 'rgba(34,197,94,0.2)' : 'rgba(59,130,246,0.2)'} text={balance < 1 ? '#22c55e' : '#3b82f6'}>
-                                        {balance < 1 ? 'PAGADA' : 'PENDIENTE'}
-                                    </StatusBadge>
-                                </div>
-                                <div className="body">
-                                    <div className="row"><span>Factura</span> <span>#{inv.numero_factura}</span></div>
-                                    <div className="row"><span>Vence</span> <span>{formatDateManagua(inv.fecha_vencimiento)}</span></div>
-                                    <div style={{ marginTop: '1rem', textAlign: 'right' }}>
-                                        <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Saldo Pendiente</div>
-                                        <div className="amount" style={{ color: balance > 0 ? '#ef4444' : '#22c55e' }}>C$ {balance.toLocaleString('es-NI', { timeZone: 'America/Managua', hour12: true })}</div>
-                                        <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Total: C$ {total.toLocaleString('es-NI', { timeZone: 'America/Managua', hour12: true })}</div>
-                                    </div>
-                                </div>
-                                <div className="footer">
-                                    {balance > 1 && <Button $primary style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setSelectedInvoice(inv); setShowPayModal(true); }}><FaMoneyBillWave /> Abonar</Button>}
-                                    <Button $danger onClick={() => handleDelete(inv.id)}><FaTrashAlt /></Button>
-                                </div>
-                            </InvoiceCard>
-                        );
-                    })}
-                </InvoicesGrid>}
+            {/* KPIs */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                <KpiCard label="Deuda Total Pendiente" value={fmt(stats.totalDebt)} icon={<FaMoneyBillWave />} color="#fbbf24" valueColor="#f87171" border="rgba(245,158,11,0.3)" />
+                <KpiCard label="Total Abonado" value={fmt(stats.totalPaid)} icon={<FaCheckCircle />} color="#34d399" valueColor="#34d399" border="rgba(16,185,129,0.3)" />
+                <KpiCard label="Facturas Registradas" value={stats.count} icon={<FaClock />} color="#60a5fa" />
+            </div>
 
-            {/* CREATE PROVIDER MODAL */}
-            {showProviderModal && (
-                <ModalOverlay onClick={() => setShowProviderModal(false)}>
-                    <ModalContent onClick={e => e.stopPropagation()}>
-                        <h2>Nuevo Proveedor</h2>
-                        <form onSubmit={handleCreateProvider}>
-                            <FormGroup><label>Nombre Empresa</label><input required value={provData.nombre} onChange={e => setProvData({ ...provData, nombre: e.target.value })} /></FormGroup>
-                            <FormGroup><label>Contacto Principal</label><input value={provData.contacto} onChange={e => setProvData({ ...provData, contacto: e.target.value })} /></FormGroup>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                                <FormGroup><label>Teléfono</label><input value={provData.telefono} onChange={e => setProvData({ ...provData, telefono: e.target.value })} /></FormGroup>
-                                <FormGroup><label>Email</label><input value={provData.email} onChange={e => setProvData({ ...provData, email: e.target.value })} /></FormGroup>
-                            </div>
-                            <FormGroup><label>Dirección</label><input value={provData.direccion} onChange={e => setProvData({ ...provData, direccion: e.target.value })} /></FormGroup>
-                            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-                                <Button type="button" $secondary onClick={() => setShowProviderModal(false)} style={{ flex: 1, justifyContent: 'center' }}>Cancelar</Button>
-                                <Button type="submit" $primary style={{ flex: 1, justifyContent: 'center' }}>Guardar Proveedor</Button>
-                            </div>
-                        </form>
-                    </ModalContent>
-                </ModalOverlay>
+            {/* Filters */}
+            <Card style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    {['PENDIENTE', 'PAGADA', 'TODAS'].map(tab => (
+                        <Button key={tab} size="sm" variant={filter === tab ? 'primary' : 'ghost'} onClick={() => setFilter(tab)}>
+                            {tab === 'PENDIENTE' ? 'Pendientes' : tab === 'PAGADA' ? 'Pagadas' : 'Todas'}
+                        </Button>
+                    ))}
+                </div>
+                <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '360px' }}>
+                    <FaSearch style={{ position: 'absolute', left: '0.9rem', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+                    <Input placeholder="Buscar por proveedor o N° factura..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} style={{ paddingLeft: '2.5rem' }} />
+                </div>
+            </Card>
+
+            {/* Table / Cards */}
+            {loading ? (
+                <SkeletonLoader variant="table" rows={5} />
+            ) : (
+                <ResponsiveTable
+                    columns={columns}
+                    data={filtered}
+                    keyExtractor={(inv) => inv.id}
+                    emptyTitle="No hay facturas en esta categoría."
+                />
             )}
 
-            {/* CREATE INVOICE MODAL */}
-            {showCreateModal && (
-                <ModalOverlay onClick={() => setShowCreateModal(false)}>
-                    <ModalContent onClick={e => e.stopPropagation()}>
-                        <h2>Registrar Factura</h2>
-                        <form onSubmit={handleCreateInvoice}>
-                            <FormGroup>
-                                <label>Proveedor</label>
-                                <select required value={formData.proveedor} onChange={e => setFormData({ ...formData, proveedor: e.target.value })}>
-                                    <option value="">Seleccione...</option>
-                                    {providers.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-                                </select>
-                            </FormGroup>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                                <FormGroup><label>No. Factura</label><input required value={formData.numero_factura} onChange={e => setFormData({ ...formData, numero_factura: e.target.value })} /></FormGroup>
-                                <FormGroup><label>Monto Total</label><input type="number" step="0.01" required value={formData.monto_total} onChange={e => setFormData({ ...formData, monto_total: e.target.value })} /></FormGroup>
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                                <FormGroup><label>Fecha Emisión</label><input type="date" required value={formData.fecha_emision} onChange={e => setFormData({ ...formData, fecha_emision: e.target.value })} /></FormGroup>
-                                <FormGroup><label>Vencimiento</label><input type="date" required value={formData.fecha_vencimiento} onChange={e => setFormData({ ...formData, fecha_vencimiento: e.target.value })} /></FormGroup>
-                            </div>
-                            <FormGroup><label>Notas</label><textarea value={formData.notas} onChange={e => setFormData({ ...formData, notas: e.target.value })} /></FormGroup>
-                            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-                                <Button type="button" $secondary onClick={() => setShowCreateModal(false)} style={{ flex: 1, justifyContent: 'center' }}>Cancelar</Button>
-                                <Button type="submit" $primary style={{ flex: 1, justifyContent: 'center' }}>Registrar</Button>
-                            </div>
-                        </form>
-                    </ModalContent>
-                </ModalOverlay>
-            )}
+            {/* Create Provider Modal */}
+            <Modal isOpen={showProviderModal} onClose={() => setShowProviderModal(false)} title="Nuevo Proveedor">
+                <form onSubmit={handleCreateProvider} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    <Input required placeholder="Nombre de la empresa *" value={provData.nombre} onChange={e => setProvData({ ...provData, nombre: e.target.value })} />
+                    <Input placeholder="Contacto principal" value={provData.contacto} onChange={e => setProvData({ ...provData, contacto: e.target.value })} />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                        <Input placeholder="Teléfono" value={provData.telefono} onChange={e => setProvData({ ...provData, telefono: e.target.value })} />
+                        <Input placeholder="Email" value={provData.email} onChange={e => setProvData({ ...provData, email: e.target.value })} />
+                    </div>
+                    <Input placeholder="Dirección" value={provData.direccion} onChange={e => setProvData({ ...provData, direccion: e.target.value })} />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
+                        <Button type="button" variant="ghost" onClick={() => setShowProviderModal(false)}>Cancelar</Button>
+                        <Button type="submit" variant="primary" loading={submitting}>Guardar Proveedor</Button>
+                    </div>
+                </form>
+            </Modal>
 
-            {showPayModal && (
-                <ModalOverlay onClick={() => setShowPayModal(false)}>
-                    <ModalContent onClick={e => e.stopPropagation()}>
-                        <h2>Registrar Abono</h2>
-                        <p style={{ color: '#94a3b8', marginBottom: '1rem' }}>Factura #{selectedInvoice?.numero_factura}</p>
-                        <form onSubmit={handlePay}>
-                            <FormGroup><label>Monto</label><input autoFocus type="number" step="0.01" required value={payData.amount} onChange={e => setPayData({ ...payData, amount: e.target.value })} /></FormGroup>
-                            <FormGroup><label>Referencia</label><input value={payData.reference} onChange={e => setPayData({ ...payData, reference: e.target.value })} placeholder="Banco, Cheque..." /></FormGroup>
-                            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-                                <Button type="button" $secondary onClick={() => setShowPayModal(false)} style={{ flex: 1, justifyContent: 'center' }}>Cancelar</Button>
-                                <Button type="submit" $primary style={{ flex: 1, justifyContent: 'center' }}>Confirmar Pago</Button>
-                            </div>
-                        </form>
-                    </ModalContent>
-                </ModalOverlay>
-            )}
+            {/* Create Invoice Modal */}
+            <Modal isOpen={showCreateModal} onClose={() => setShowCreateModal(false)} title="Registrar Factura de Proveedor">
+                <form onSubmit={handleCreateInvoice} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    <Select required value={formData.proveedor} onChange={e => setFormData({ ...formData, proveedor: e.target.value })}>
+                        <option value="">Seleccione un proveedor...</option>
+                        {providers.map(p => <option key={p.id} value={p.id}>{p.nombre || p.name}</option>)}
+                    </Select>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                        <Input required placeholder="N° Factura *" value={formData.numero_factura} onChange={e => setFormData({ ...formData, numero_factura: e.target.value })} />
+                        <Input type="number" step="0.01" required placeholder="Monto Total (C$) *" value={formData.monto_total} onChange={e => setFormData({ ...formData, monto_total: e.target.value })} />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                        <Input type="date" required value={formData.fecha_emision} onChange={e => setFormData({ ...formData, fecha_emision: e.target.value })} />
+                        <Input type="date" required value={formData.fecha_vencimiento} onChange={e => setFormData({ ...formData, fecha_vencimiento: e.target.value })} />
+                    </div>
+                    <Input as="textarea" rows={2} placeholder="Notas u observaciones..." value={formData.notas} onChange={e => setFormData({ ...formData, notas: e.target.value })} style={{ minHeight: '72px' }} />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
+                        <Button type="button" variant="ghost" onClick={() => setShowCreateModal(false)}>Cancelar</Button>
+                        <Button type="submit" variant="primary" loading={submitting}>Registrar Factura</Button>
+                    </div>
+                </form>
+            </Modal>
 
-        </PageWrapper>
+            {/* Pay Modal */}
+            <Modal isOpen={showPayModal} onClose={() => setShowPayModal(false)} title={`Registrar Abono — Factura #${selectedInvoice?.numero_factura || ''}`}>
+                <form onSubmit={handlePay} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    <Input autoFocus type="number" step="0.01" required placeholder="Monto a pagar (C$) *" value={payData.amount} onChange={e => setPayData({ ...payData, amount: e.target.value })} />
+                    <Input placeholder="Referencia (Banco, Cheque, Comprobante...)" value={payData.reference} onChange={e => setPayData({ ...payData, reference: e.target.value })} />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
+                        <Button type="button" variant="ghost" onClick={() => setShowPayModal(false)}>Cancelar</Button>
+                        <Button type="submit" variant="success" loading={submitting} icon={<FaMoneyBillWave />}>Confirmar Pago</Button>
+                    </div>
+                </form>
+            </Modal>
+
+            {/* Confirm Delete Modal */}
+            <Modal
+                isOpen={!!confirmDeleteInv}
+                onClose={() => setConfirmDeleteInv(null)}
+                title="Eliminar Factura"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setConfirmDeleteInv(null)}>Cancelar</Button>
+                        <Button variant="danger" loading={submitting} icon={<FaTrashAlt />} onClick={confirmDeleteAction}>Eliminar</Button>
+                    </>
+                }
+            >
+                <p style={{ margin: 0, color: '#cbd5e1' }}>
+                    ¿Seguro que deseas eliminar la factura <strong>#{confirmDeleteInv?.numero_factura}</strong> de <strong>{confirmDeleteInv?.proveedor}</strong>?
+                </p>
+            </Modal>
+        </div>
     );
 };
 
 export default Invoices;
-
